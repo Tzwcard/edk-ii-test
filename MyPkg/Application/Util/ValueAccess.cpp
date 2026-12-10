@@ -22,12 +22,15 @@ UINT32 GetBe32 (IN CONST UINT8 *Data)
 
 VOID GetText (OUT CHAR8 *Output, IN CONST UINT8 *Data, IN UINTN Length)
 {
-  UINTN Index;
-  while (Length > 0 && (Data[Length - 1] == ' ' || Data[Length - 1] == 0)) { Length--; }
-  for (Index = 0; Index < Length; Index++) {
+  INTN Index;
+  for (Index = 0; Index < (INTN)Length; Index++) {
     Output[Index] = Data[Index] >= 0x20 && Data[Index] <= 0x7E ? (CHAR8)Data[Index] : '?';
   }
-  Output[Length] = 0;
+
+  for (Index = (INTN)Length - 1; Index >= 0; Index--) {
+    if (Output[Index] == 0x20) { Output[Index] = 0x00; }
+    else { break; }
+  }
 }
 
 VOID PutLe16 (OUT UINT8 *Data, IN UINT16 Value)

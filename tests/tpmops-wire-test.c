@@ -62,15 +62,21 @@ static EFI_STATUS EFIAPI Submit (
       put32 (Response + 10, 0x03000001);
       put32 (Response + 2, PolicyFault == 1 ? 16 : 48);
       if (PolicyFault != 1) { Response[15] = 32; memset (Response + 16, 0xBB, 32); }
+      if (PolicyFault == 6) { put32 (Response + 10, 0x80000001); } // object handle, not policy session
+      if (PolicyFault == 8) { put32 (Response + 2, 47); } // nonce declares 32, only 31 available
     } else if (Code == TPM_CC_PolicyPCR) {
       static const UINT8 Expected[] = {0,0,0,1,0,0x0B,3,1,0,0};
       assert (Size == 26 && Command[14] == 0 && Command[15] == 0 && memcmp (Command + 16, Expected, sizeof (Expected)) == 0);
       if (PolicyFault == 2) { put32 (Response + 6, TPM_RC_VALUE); }
+      if (PolicyFault == 7) { put32 (Response + 2, 11); } // unexpected response parameter
     } else if (Code == TPM_CC_PolicyCommandCode) {
       assert (Size == 18 && be32 (Command + 14) == TPM_CC_Unseal);
       if (PolicyFault == 3) { put32 (Response + 6, TPM_RC_VALUE); }
     } else if (Code == TPM_CC_PolicyGetDigest) {
       put32 (Response + 2, 43); Response[11] = 31; // malformed SHA256 policy digest
+      if (PolicyFault == 5) {
+        put32 (Response + 2, 45); Response[11] = 32; // correct digest followed by extra byte
+      }
     } else { assert (0 && "policy failure must not reach CreatePrimary/Create/Unseal"); }
     return EFI_SUCCESS;
   }
@@ -160,11 +166,12 @@ int main (void)
   for (Index = 0; Index < sizeof (Secret); Index++) { assert (Secret[Index] == 0); }
 
   Mode = 8;
-  for (PolicyFault = 0; PolicyFault < 5; PolicyFault++) {
+  for (PolicyFault = 0; PolicyFault < 9; PolicyFault++) {
+    static const unsigned ExpectedCalls[] = {1, 3, 4, 5, 6, 6, 2, 4, 3};
     Calls = Stalls = 0;
     Status = TpmOpsWrapPcr0 (&Protocol, Auth, sizeof (Auth), &Decoded, &Rc);
     assert (EFI_ERROR (Status) && Stalls == 0);
-    assert (Calls == (PolicyFault == 0 ? 1U : PolicyFault == 1 ? 3U : PolicyFault + 2));
+    assert (Calls == ExpectedCalls[PolicyFault]);
     assert (!Decoded.Pcr0 && Decoded.PublicSize == 0); // failed wrap never yields a record
   }
 

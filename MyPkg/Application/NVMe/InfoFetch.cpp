@@ -1,6 +1,7 @@
 /** @file
 **/
 
+extern "C" {
 #include <Uefi.h>
 #include <IndustryStandard/Nvme.h>
 #include <IndustryStandard/TcgStorageCore.h>
@@ -11,6 +12,8 @@
 #include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
+}
+#include "../Util/DebugPrint.h"
 #include "../Util/ValueAccess.h"
 #include "Uefi/UefiBaseType.h"
 #include "InfoFetch.h"
@@ -18,6 +21,24 @@
 // per 100ns -> 5s
 #define NVME_COMMAND_TIMEOUT   (5ULL * 1000 * 1000 * 10)
 #define NVME_TRANSFER_SIZE_MAX 4096
+
+STATIC
+VOID
+DebugPrintHexData(IN CONST UINT8 *Data, UINTN Size, IN CONST CHAR8 *Name, IN UINT16 Type)
+{
+  UINTN Index;
+
+  if (Name) {
+    LOG_V("%a: ",  Name);
+  } else {
+    LOG_V("%04x: ", (UINT32)Type);
+  }
+
+  for (Index = 0; Index < Size; Index++) {
+    LOG_V( "%02x%a", (UINT32)Data[Index],
+      ((Index + 1) % 16 == 0 || Index + 1 == Size) ? "\r\n" : " ");
+  }
+}
 
 /***** NVMe command passthru *****/
 STATIC
@@ -54,7 +75,7 @@ NVMeFetchIdentifyInfo (OUT UINT8 *Buffer, IN EFI_NVM_EXPRESS_PASS_THRU_PROTOCOL 
   
   Status = Nvme->PassThru (Nvme, 0, &Packet, NULL);
   if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "PassThru failed: %r\n", Status));
+    LOG_E("PassThru failed: %r\r\n", Status);
     return Status;
   }
   if (Status != EFI_SUCCESS) { return EFI_DEVICE_ERROR; }
@@ -62,13 +83,13 @@ NVMeFetchIdentifyInfo (OUT UINT8 *Buffer, IN EFI_NVM_EXPRESS_PASS_THRU_PROTOCOL 
   // Sct -> Status code type, Sc -> Status code
   CopyMem (&Cq, &Completion, sizeof (Cq));
   if (Cq.Sct != 0 || Cq.Sc != 0) {
-    DEBUG ((DEBUG_ERROR, "Command failed: SCT=%u SC=0x%02x\n", (UINT32)Cq.Sct, (UINT16)Cq.Sc));
+    LOG_E("Command failed: SCT=%u SC=0x%02x\r\n", (UINT32)Cq.Sct, (UINT16)Cq.Sc);
     return EFI_DEVICE_ERROR;
   }
 
   if (Packet.TransferLength != NVME_TRANSFER_SIZE_MAX) {
-    DEBUG ((DEBUG_ERROR, "Unexpected Identify length: %u / %u bytes\r\n",
-          Packet.TransferLength, (UINT32)NVME_TRANSFER_SIZE_MAX));
+    LOG_E("Unexpected Identify length: %u / %u bytes\r\n",
+          Packet.TransferLength, (UINT32)NVME_TRANSFER_SIZE_MAX);
     return EFI_COMPROMISED_DATA;
   }
 
@@ -118,11 +139,11 @@ NVMeSecurityReceive (
 
   CopyMem (&Cq, &Completion, sizeof (Cq));
   if (Cq.Sct != 0 || Cq.Sc != 0) {
-    DEBUG ((DEBUG_ERROR, "Security Receive failed: SCT=%u SC=0x%02x\n", (UINT32)Cq.Sct, (UINT16)Cq.Sc));
+    LOG_E( "Security Receive failed: SCT=%u SC=0x%02x\r\n", (UINT32)Cq.Sct, (UINT16)Cq.Sc);
     return EFI_DEVICE_ERROR;
   }
   if (Packet.TransferLength == 0 || Packet.TransferLength > Requested) {
-    DEBUG ((DEBUG_ERROR, "Packet size error, %u / %u\n", Packet.TransferLength, Requested));
+    LOG_E("Packet size error, %u / %u\r\n", Packet.TransferLength, Requested);
     return EFI_COMPROMISED_DATA;
   }
   *Length = Packet.TransferLength;
@@ -232,6 +253,10 @@ NVMeOPALDiscoveryParse (IN OUT NVME_DRIVE_INFO *Info, IN CONST UINT8 *Buffer, IN
           return FALSE;
         }
 
+        DebugPrintHexData(
+          Buffer + CurrentPos + 4, DescriptorLen, "TCG_FEATURE", Code
+        );
+
         // Split the flags since OPAL SHOULD have ME&LK
         // While Pyrite only have LK, ME not available
         TempU8 = Buffer[CurrentPos + 4];
@@ -256,6 +281,10 @@ NVMeOPALDiscoveryParse (IN OUT NVME_DRIVE_INFO *Info, IN CONST UINT8 *Buffer, IN
           return FALSE;
         }
         
+        DebugPrintHexData(
+          Buffer + CurrentPos + 4, DescriptorLen, "TCG_OPAL_SSCV1", Code
+        );
+
         Parsed.OpalSSCVersionFlag |= NVME_INFO_OPAL_SSC_VERSION_FLAG_V1;
 
         break;
@@ -264,6 +293,10 @@ NVMeOPALDiscoveryParse (IN OUT NVME_DRIVE_INFO *Info, IN CONST UINT8 *Buffer, IN
           return FALSE;
         }
         
+        DebugPrintHexData(
+          Buffer + CurrentPos + 4, DescriptorLen, "TCG_OPAL_SSCV2", Code
+        );
+
         Parsed.OpalSSCVersionFlag |= NVME_INFO_OPAL_SSC_VERSION_FLAG_V2;
 
         break;
@@ -272,6 +305,10 @@ NVMeOPALDiscoveryParse (IN OUT NVME_DRIVE_INFO *Info, IN CONST UINT8 *Buffer, IN
           return FALSE;
         }
         
+        DebugPrintHexData(
+          Buffer + CurrentPos + 4, DescriptorLen, "TCG_OPAL_PYRITE_SSC", Code
+        );
+
         Parsed.PyriteSSCVersionFlag |= NVME_INFO_PYRITE_SSC_VERSION_FLAG_V1;
 
         break;
@@ -280,10 +317,17 @@ NVMeOPALDiscoveryParse (IN OUT NVME_DRIVE_INFO *Info, IN CONST UINT8 *Buffer, IN
           return FALSE;
         }
         
+        DebugPrintHexData(
+          Buffer + CurrentPos + 4, DescriptorLen, "TCG_OPAL_PYRITE_SSCV2", Code
+        );
+
         Parsed.PyriteSSCVersionFlag |= NVME_INFO_PYRITE_SSC_VERSION_FLAG_V2;
 
         break;
       default:
+        DebugPrintHexData(
+          Buffer + CurrentPos + 4, DescriptorLen, NULL, Code
+        );
         break;
     }
 
@@ -300,6 +344,10 @@ NVMeATASecurityParse (IN OUT NVME_DRIVE_INFO *Info, IN CONST UINT8 *Buffer, IN U
 {
   NVME_DRIVE_INFO Parsed;
   UINT8 Flag;
+
+  DebugPrintHexData(
+    Buffer + 2, GetBe16 (Buffer), "ATA Security", 0
+  );
   
   if (Buffer == NULL || Info == NULL || Size != 16 || GetBe16 (Buffer) != 14) { return FALSE; }
   Parsed = *Info;
@@ -366,7 +414,7 @@ NVMeGetControllerInfo(OUT NVME_DRIVE_INFO *Info, IN EFI_HANDLE Handle)
     Alignment = EFI_PAGE_SIZE;
   }
 
-  Buffer = AllocateAlignedPages (Pages, Alignment);
+  Buffer = (UINT8 *)AllocateAlignedPages (Pages, Alignment);
   if (Buffer == NULL) {
     return EFI_OUT_OF_RESOURCES;
   }
@@ -395,7 +443,7 @@ NVMeGetControllerInfo(OUT NVME_DRIVE_INFO *Info, IN EFI_HANDLE Handle)
       Status = EFI_COMPROMISED_DATA;
     }
     if (EFI_ERROR (Status)) {
-      DEBUG ((DEBUG_ERROR, "OPAL Discovery failed: %r\n", Status));
+      LOG_E( "OPAL Discovery failed: %r\r\n", Status);
       FirstError = Status;
     }
   }
@@ -408,7 +456,7 @@ NVMeGetControllerInfo(OUT NVME_DRIVE_INFO *Info, IN EFI_HANDLE Handle)
       Status = EFI_COMPROMISED_DATA;
     }
     if (EFI_ERROR (Status)) {
-      DEBUG ((DEBUG_ERROR, "ATA Security query failed: %r\n", Status));
+      LOG_E("ATA Security query failed: %r\r\n", Status);
       if (!EFI_ERROR (FirstError)) { FirstError = Status; }
     }
   }

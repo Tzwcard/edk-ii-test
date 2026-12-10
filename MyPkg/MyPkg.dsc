@@ -29,6 +29,7 @@
   Tpm2CommandLib|SecurityPkg/Library/Tpm2CommandLib/Tpm2CommandLib.inf
   Tpm2DeviceLib|SecurityPkg/Library/Tpm2DeviceLibTcg2/Tpm2DeviceLibTcg2.inf
   Tpm2HelpLib|SecurityPkg/Library/Tpm2HelpLib/Tpm2HelpLib.inf
+  DebugPrintErrorLevelLib|MdePkg/Library/BaseDebugPrintErrorLevelLib/BaseDebugPrintErrorLevelLib.inf
 
 
 [Components]
@@ -42,7 +43,15 @@
   MyPkg/ProofOfConcept/TPMOps/TPMOps.inf
   MyPkg/ProofOfConcept/NVMeDisp/NVMeDisp.inf
   MyPkg/ProofOfConcept/NVMeResetTest/NVMeResetTest.inf
-  MyPkg/Application/Test/TestMain.inf
+  MyPkg/Application/Test/TestMain.inf {
+    <LibraryClasses>
+      DebugLib|MdePkg/Library/UefiDebugLibConOut/UefiDebugLibConOut.inf
+
+    <PcdsFixedAtBuild>
+      gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask|0x2F
+      gEfiMdePkgTokenSpaceGuid.PcdDebugPrintErrorLevel|0xFFFFFFFF
+      gEfiMdePkgTokenSpaceGuid.PcdFixedDebugPrintErrorLevel|0xFFFFFFFF
+  }
   MyPkg/ProofOfConcept/OpalTest/OpalTest.inf {
     <LibraryClasses>
       TcgStorageOpalLib|SecurityPkg/Library/TcgStorageOpalLib/TcgStorageOpalLib.inf

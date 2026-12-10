@@ -10,15 +10,18 @@
   ENTRY_POINT    = UefiMain
 
 [Sources]
-  TestMain.c
+  TestMain.cpp
   TestMain.h
-  ../NVMe/InfoFetch.c
+  ../NVMe/InfoFetch.cpp
   ../NVMe/InfoFetch.h
-  ../Util/ValueAccess.c
+  ../Util/ValueAccess.cpp
   ../Util/ValueAccess.h
 
 [Packages]
   MdePkg/MdePkg.dec
+
+[BuildOptions]
+  GCC:*_*_X64_CXX_FLAGS = -std=c++17 -ffreestanding -fno-exceptions -fno-rtti
 
 [LibraryClasses]
   UefiApplicationEntryPoint
@@ -26,6 +29,7 @@
   UefiBootServicesTableLib
   BaseLib
   BaseMemoryLib
+  DebugLib
   MemoryAllocationLib
 
 [Protocols]

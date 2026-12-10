@@ -462,7 +462,7 @@ TestMain.efi nvme-info   # 要求只有一个控制器，再调用 NVMeGetContro
 TestMain.efi --help
 ```
 
-只实现 `SealSecret-DoNotShipToUEFI/SealSecret.c` 的 `UefiMain()` 当前已有的只读流程，不执行头部 plan。
+只实现 `SealSecret-DoNotShipToUEFI/SealSecret.cpp` 的 `UefiMain()` 当前已有的只读流程，不执行头部 plan。
 无参数只显示帮助；每次选择一项测试。可调用函数声明在
 `MyPkg/Application/Test/TestMain.h`，后续模块直接添加函数和参数分支。
 产物 `out/<目标>/TestMain.efi` 已签名并加入 ISO；SealSecret 与 Unlocker 草稿未接入构建或打包。

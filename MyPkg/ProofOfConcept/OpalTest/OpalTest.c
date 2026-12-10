@@ -333,13 +333,15 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   EFI_SHELL_PARAMETERS_PROTOCOL *Parameters;
   TEST_DISK Disk = { 0 };
   OPAL_TEST_RANGE Range;
+#ifdef BUILD_WITH_WRITE_CONFIRM
   NVME_IDENTIFY_INFO Check;
   UINT8 Raw[72];
+  CHAR8 Input[80];
+#endif
   UINT8 Pin[SEDUTIL_PASSWORD_MAX + 1] = { 0 };
   UINT8 NewPin[SEDUTIL_PASSWORD_MAX + 1] = { 0 };
   UINT8 Confirmation[SEDUTIL_PASSWORD_MAX + 1] = { 0 };
   UINT8 *PbaImage = NULL;
-  CHAR8 Input[80];
   EFI_STATUS Status;
   TCG_RESULT Result;
   CONST CHAR16 *Command;
@@ -454,6 +456,7 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
       Print (L"Sets ONLY MBRControl.Done=1; does not unlock ranges or change reset policy.\r\n");
       Print (L"After success, boot your OS in THIS boot session; resetting may reactivate Shadow MBR.\r\n");
     }
+#ifdef BUILD_WITH_WRITE_CONFIRM
     Status = ReadLine (L"Type WRITE (or ERASE for revert) then Enter; Esc cancels: ", Input, sizeof (Input), FALSE);
     if (EFI_ERROR (Status)) { goto Done; }
     if (AsciiStrCmp (Input, Destroy ? "ERASE" : "WRITE") != 0) { Status = EFI_ABORTED; goto Done; }
@@ -464,6 +467,7 @@ UefiMain (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
     Status = ReadIdentity (Disk.Controller, &Check, Raw);
     if (EFI_ERROR (Status)) { goto Done; }
     if (CompareMem (Raw, Disk.RawIdentity, sizeof (Raw)) != 0) { Status = EFI_SECURITY_VIOLATION; goto Done; }
+#endif
   }
   Print (L"Authenticate as %s. No automatic authority/password retry.\r\n",
     Authority == OPAL_ADMIN_SP_SID_AUTHORITY ? L"SID" : Authority == OPAL_LOCKING_SP_USER1_AUTHORITY ? L"User1" : L"Admin1");

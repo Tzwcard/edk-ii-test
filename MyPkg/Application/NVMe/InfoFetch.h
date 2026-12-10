@@ -33,9 +33,9 @@
 
 typedef struct {
   UINT8   Ok;
-  CHAR8   Serial[21];
-  CHAR8   Model[41];
-  CHAR8   Firmware[9];
+  CHAR8   Serial[20];
+  CHAR8   Model[40];
+  CHAR8   Firmware[8];
   BOOLEAN SupportSecurityRecvSend;
   UINT8   Ability;          // See above: Abilities
   UINT16  SecurityFeature;  // See above: Features

@@ -20,7 +20,7 @@ VOID PutBe32(OUT UINT8 *Data, IN UINT32);
 
 /**
   This for reading Model/Serial/Firmware text that appended with space
-  Auto discard space and only read until the end of it
+  Read until the end, then from the end trim spaces
  */
 VOID GetText (OUT CHAR8 *Output, IN CONST UINT8 *Data, IN UINTN Length);
 

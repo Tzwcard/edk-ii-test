@@ -119,6 +119,43 @@ Frame header 是格式元数据，不是应用来源签名；TPM 会在 Load/Uns
 
 ## 后续 adapt 的位置
 
+### `TpmSeal.c` 阅读顺序
+
+主流程不再同时拼报文：
+
+```text
+WrapInternal:
+  TPMBuildPcr0Policy(TRIAL) → Flush trial session
+  TPMCreateStoragePrimary
+  TPMCreateSealedData
+  Flush parent
+
+UnwrapInternal:
+  TPMCreateStoragePrimary → 比较 ParentName
+  TPMLoadSealedData
+  TPMBuildPcr0Policy(POLICY) → 比较 authPolicy
+  TPMUnsealData
+  Flush policy session / child / parent
+
+TPMBuildPcr0Policy:
+  TPMGetSessionNonce
+  TPMStartPolicySession
+  TPMPolicyCurrentPcr0
+  TPMPolicyAllowUnseal
+  TPMPolicyReadDigest
+```
+
+- 每条命令函数负责自身的参数构造、提交和响应解析；主流程只安排操作和错误清理。
+- `TPM_TRANSPORT` 仅拥有协议指针、能力上限及命令/响应数组，不是 TPM 标准对象。
+  `CommandLength` 直接记录命令数组中已写入的长度，没有另外的 `Write` 指针。
+- `TPMProtoAddU16BE/AddU32BE/AddBytes` 直接追加到命令数组，返回 `BOOLEAN`；
+  调用者检查失败后立即返回，不提交未完成命令。
+- `TPM_RESPONSE_READER` 只有只读数据指针、长度和偏移；每次读取显式检查返回值，
+  没有 `CURSOR.Ok` 这样的延迟错误标记。
+- `TPMProtoReadTpm2B` 复制或跳过完整的 TPM2B（包含两字节长度头），返回长度也包含该头。
+- `NonceCaller` 和 `PolicyDigest` 使用独立数组，不复用；TPM 线序函数名标明 `BE`，
+  应用记录头的读写函数名标明 `LE`。
+
 - `TPMOps.c`：变量 Name/GUID、`mExampleSecret`、命令入口、口令交互、NV/RT 存储。
 - `TpmSeal.h/.c`：可复用的 wrap/unwrap 和二进制记录接口。
 

@@ -1,15 +1,17 @@
 /* Mock NVMe transport only. No firmware or real disk access. */
-#include <Uefi.h>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+extern "C" {
+#include <Uefi.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
+}
 // Include implementation to exercise private parsers without exporting them.
-#include "../MyPkg/Application/NVMe/InfoFetch.c"
+#include "../MyPkg/Application/NVMe/InfoFetch.cpp"
 
 EFI_GUID gEfiNvmExpressPassThruProtocolGuid = { 1, 0, 0, { 0 } };
 static EFI_BOOT_SERVICES Services;
@@ -70,7 +72,7 @@ static EFI_STATUS EFIAPI PassThru (
   EFI_NVM_EXPRESS_PASS_THRU_COMMAND_PACKET *Packet, EFI_EVENT Event
   )
 {
-  UINT8 *Buffer = Packet->TransferBuffer;
+  UINT8 *Buffer = (UINT8 *)Packet->TransferBuffer;
   UINT8 Secp;
   UINT32 Specific;
   UINT32 Requested = Packet->TransferLength;
@@ -267,7 +269,7 @@ static void ParserTests (void) {
   // Exact-sized heap allocations expose any access beyond declared parser Size.
   for (Size = 0; Size < 10000; Size++) {
     UINT32 Length = Size % 256;
-    UINT8 *Fuzz = malloc (Length == 0 ? 1 : Length);
+    UINT8 *Fuzz = (UINT8 *)malloc (Length == 0 ? 1 : Length);
     static UINT32 State = 12345;
     UINT32 Index;
     for (Index = 0; Index < Length; Index++) {

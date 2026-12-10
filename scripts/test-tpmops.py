@@ -17,7 +17,8 @@ if target not in ("DEBUG", "RELEASE"):
 for tool in ("swtpm", "qemu-system-x86_64", "tpm2_createprimary", "tpm2_load", "tpm2_unseal", "tpm2_flushcontext"):
     if not shutil.which(tool):
         raise SystemExit(f"Missing {tool}; install swtpm qemu-system-x86")
-logs = root / "out/qemu-tpmops" / target
+logs = Path(os.environ.get("TPMOPS_TEST_LOG_DIR", root / "out/qemu-tpmops" / target))
+test_iso = Path(os.environ.get("TPMOPS_TEST_ISO", root / "out" / f"uefi-shell-x64-{target}.iso"))
 logs.mkdir(parents=True, exist_ok=True)
 auth = b"TpmOpsTestOnly-2026"  # Public test credential, used ONLY inside this emulator.
 prompt = b"input hidden; Esc cancels): "
@@ -28,7 +29,7 @@ def boot(nvram, control, steps, marker, log):
         "qemu-system-x86_64", "-machine", "q35", "-accel", "tcg", "-m", "256", "-net", "none",
         "-drive", "if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
         "-drive", f"if=pflash,format=raw,unit=1,file={nvram}",
-        "-cdrom", str(root / "out" / f"uefi-shell-x64-{target}.iso"), "-boot", "order=d",
+        "-cdrom", str(test_iso), "-boot", "order=d",
         "-chardev", f"socket,id=chrtpm,path={control}",
         "-tpmdev", "emulator,id=tpm0,chardev=chrtpm", "-device", "tpm-tis,tpmdev=tpm0",
         "-display", "none", "-serial", "mon:stdio", "-monitor", "none", "-no-reboot",
