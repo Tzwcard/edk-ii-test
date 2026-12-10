@@ -51,7 +51,7 @@
     > 
     > 做成一个 U 盘让工厂执行？
     1. `FOO(nvme_info, salt)` 生成 `og_nvme_secret`
-    2. 将 `og_nvme_secret` 使用 `PCR 0` 策略封入 TPM 获取解封材料（PCR 0: UEFI Firmware Code，固件变动会跟着变）
+    2. 将 `og_nvme_secret` 使用 SHA256 bank 的 `PCR15=B` 策略封入 TPM 获取解封材料，阶段约定见下文
     3. TPM Seal 之后的数据使用 (NV | BS) flag 写入 UEFI NVRAM
     4. 每个读写步骤都验证
     5. 严格控制本 EFI 程序不出 public
@@ -59,6 +59,7 @@
     > 运行于目标机器，计划跟厂商沟通做到 UEFI Boot 流程内
     1. 从 UEFI NVRAM 读取 TPM Unseal 凭据，使用 TPM 解封后获取 `og_nvme_secret`
     2. 使用`KDF(og_nvme_secret, drive_serial_num, ...)`生成 password 解锁硬盘（nvme使用opal/pyrite/ata sec进行访问控制）
+        - 在交接给 BootManager 前，将 PCR15 从 B 推进到 C，关闭本次启动的主控解锁材料解封窗口
     3. 假如是该盘的 first boot，收集机器信息期间生成`drive.info`发送到服务器作为生成本机`og_nvme_secret`的数据供日后发送替换盘
 3. 硬盘坏了，要 RMA
     1. 使用镜像自动部署系统，但是部署完毕后马上断电不要进入初次启动脚本（或者额外准备一份部署完 shutdown rather than reboot 的部署镜像）
@@ -68,6 +69,45 @@
     4. 取决于日后恢复流程：若镜像为当前同一套脚本则自动使用随机`luks2 key`解锁分区；若单独有恢复镜像则需要有屏幕提示手动输入初次解锁密钥。两种方案都会在首次开机后的脚本内更换成随机`luks key`然后封入`TPM`。
 
 ## 约定
+
+### PCR15 阶段与 LUKS2 策略（讨论草稿）
+
+- 当前设计使用 SHA256 bank 的 PCR15 管理解封阶段，替代前述旧方案中的 PCR0。
+- 部署前提：Unlocker 必定先于 BootManager 执行且不能被绕过；目标系统的其他组件不使用 PCR15。
+  已观察到目标系统启动后的 PCR15 为全零，但这不是所有 OS 或未来配置都保证空闲的承诺。
+- 主板厂商在 TPM 初始化完成后、SealSecret/Unlocker 执行前，向 PCR15 Extend 一次约定的固定 digest，得到状态 A。
+  双方固定 digest 的字节内容、长度、执行时点及次数；正常启动只执行一次，并记录 TPM 事件日志。
+- SealSecret 与 Unlocker 在 TPM Seal/Unseal 前，向 PCR15 Extend 相同的阶段 digest，得到状态 B。
+- 工厂把主控解锁材料 `og_nvme_secret` 绑定到 `PCR15=B`；Unlocker 在 B 解封并使用后，
+  在交接前再 Extend 约定的关闭 digest，得到状态 C。
+  关闭 digest 使用固定阶段标记即可，不要求测量程序自身。
+- Linux 的三个 LUKS2 分区均绑定同一组状态：`PCR7 + PCR15=C`。
+  PCR7 约束 Secure Boot 测量状态；PCR15 约束固件已关闭主控解封窗口这一阶段。
+  三个分区可以使用独立密钥、独立 sealed object，但共用相同 PCR 策略。
+
+```text
+PCR15 初始化
+  → 厂商固定 digest → A
+  → 应用阶段 digest → B：工厂 Seal / Unlocker Unseal 主控解锁材料
+  → 关闭 digest     → C：BootManager → Linux，三个 LUKS2 分区共用 PCR7 + PCR15=C
+```
+
+- Extend 不是任意赋值：`PCR_new = SHA256(PCR_old || digest)`。
+  固定 digest 是公开阶段标记，不是密码，也不单独证明固件完整性或调用者身份。
+- 工厂 Seal 与正式 Unseal 必须经过相同测量顺序并到达相同的 B；Seal 后自检 Unseal 应在 B 完成，
+  不能再次 Extend 应用阶段 digest。工厂与正式启动是各自启动中的同一阶段，不是在一次启动内重复推进。
+- 普通 `PolicyPCR` 检查、TPM Unseal 和 LUKS2 解锁本身不修改 PCR。
+  本设计不把各分区解锁纳入 Extend，不采用逐分区的 C→D→E→F，允许并行解锁和独立重试。
+  不启用 `tpm2-measure-pcr=` 等向 PCR15 测量卷密钥的额外功能，也不允许其他组件插入 PCR15 测量。
+- 当前方案保留 C，不要求 LUKS2 解锁后再 Extend。因此 PCR7 和 PCR15 状态不变时，
+  三个 LUKS 对象仍可再次解封；这不影响已通过 B→C 关闭的主控解封窗口。
+- LUKS2 provisioning 应绑定实际 Linux 解锁时的 PCR7 状态，不能直接假定固件早期的 PCR7 与其一致。
+- 即使因硬盘已解锁而跳过主控 Unseal，也不能跳过交接前的阶段关闭；所有交接路径都要保证到达 C。
+  Extend 失败时不能假定窗口已关闭；恢复或救援路径也不能直接带着 B 交出控制权。
+- 正常 `Startup(CLEAR)` 下 PCR15 从全零开始；warm reboot 和 S3 恢复路径须与厂商分别确认，
+  不能对所有恢复路径都假定初始值为零。
+- 以上为设计约定，尚未实现或完成目标硬件验证；现有 PCR-only TPM 迁移模块只支持单个 SHA256 PCR，
+  不应将这里的 `PCR7 + PCR15` 多 PCR 策略视为已经实现。
 
 ### NVRAM 数据结构
 ```
