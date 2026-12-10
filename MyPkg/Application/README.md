@@ -36,13 +36,6 @@
     - `TPM` 信息解封（[TPM/Unseal.c](./TPM/Unseal.c)） - [TPMOps](../ProofOfConcept/TPMOps/README.md)
     - `NVRAM` 数据读（[NVRAM/ReadWrite.c](./NVRAM/ReadWrite.c)） - [UEFINVTest](../ProofOfConcept/UEFINVTest/README.md)
 
-## LBA
-
-- 在支持 TCG 安全特性的前提下它支持`MBR Shadowing`的时候可以写入这份 LBA
-- 原则上是给没有 NVMe TCG 解锁协议的盘作为 SED 解密用
-- 基本上都是一个简单的字串输入程序，然后算出密码解锁硬盘并置`MBRDone=1`
-- 本项目内可以用于显示错误信息等
-
 ## Process
 
 > 所有步骤的简略描述
@@ -52,14 +45,13 @@
     2. 使用`FOO(info, salt)`生成对应 info 的 secret 作为用户密码生成材料，初始盘 info 为其自身信息
     3. 使用`KDF(secret, serial_num, ...)`生成 nvme 用户密码作为`ATA: User`/`TCG: user1`密码
     3. （TCG OPAL）设置`lock-range->global`
-    4. （可选，需要TCG SSC支持）启用`MBR Shadowing`并烧入有错误提示的`LBA`
-    5. （可选）目前镜像会封入初次启动解锁`luks`分区的随机密钥，然后初次启动脚本会再重新生成密钥替换初次的随机密钥，考虑把系统预先写入？
+    4. （可选）目前镜像会封入初次启动解锁`luks`分区的随机密钥，然后初次启动脚本会再重新生成密钥替换初次的随机密钥。所以我们可以先把系统在这一步写入，不用再在实际机器上安装？
 1. 首次出厂，使用`SealSecret`的 EFI 程序封入 secret
     > 运行于目标机器，因为需要把秘密封进其 TPM 内
     > 
     > 做成一个 U 盘让工厂执行？
     1. `FOO(nvme_info, salt)` 生成 `og_nvme_secret`
-    2. 将 `og_nvme_secret` 使用 `PCR 0` 策略封入 TPM 获取解封材料
+    2. 将 `og_nvme_secret` 使用 `PCR 0` 策略封入 TPM 获取解封材料（PCR 0: UEFI Firmware Code，固件变动会跟着变）
     3. TPM Seal 之后的数据使用 (NV | BS) flag 写入 UEFI NVRAM
     4. 每个读写步骤都验证
     5. 严格控制本 EFI 程序不出 public
@@ -68,9 +60,10 @@
     1. 从 UEFI NVRAM 读取 TPM Unseal 凭据，使用 TPM 解封后获取 `og_nvme_secret`
     2. 使用`KDF(og_nvme_secret, drive_serial_num, ...)`生成 password 解锁硬盘（nvme使用opal/pyrite/ata sec进行访问控制）
     3. 假如是该盘的 first boot，收集机器信息期间生成`drive.info`发送到服务器作为生成本机`og_nvme_secret`的数据供日后发送替换盘
-3. 硬盘坏了
-    1. 通过数据库对应机器的`drive.info`生成`og_nvme_secret`然后走步骤`0.硬盘准备`初始化硬盘
-    2. 使用镜像自动部署系统，但是部署完毕后马上断电不要进入初次启动脚本
+3. 硬盘坏了，要 RMA
+    1. 使用镜像自动部署系统，但是部署完毕后马上断电不要进入初次启动脚本（或者额外准备一份部署完 shutdown rather than reboot 的部署镜像）
+    2. 通过数据库对应机器的`drive.info`生成`og_nvme_secret`然后走步骤`0.硬盘准备`初始化硬盘相关密码并配置加密/锁定
+    - 上述两步可以顺序调换
     3. 断电后的盘直接寄出
     4. 取决于日后恢复流程：若镜像为当前同一套脚本则自动使用随机`luks2 key`解锁分区；若单独有恢复镜像则需要有屏幕提示手动输入初次解锁密钥。两种方案都会在首次开机后的脚本内更换成随机`luks key`然后封入`TPM`。
 

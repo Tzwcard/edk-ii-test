@@ -27,6 +27,7 @@
 ## Remarks
 - `og_nvme_secret` 为设备唯一密钥生成秘密，实际密码需要通过算法例如 `PBKDF(og_nvme_secret, curr_sn, ...)` 计算出来，函数必须与加密/锁定时函数一致
 - 当多种安全措施都可用时，优先度为 `OPAL SSC → Pyrite SSC → ATA Security`？
+- 使用`ATA Security`的时候需要跟主板厂商保证我们执行代码的时候它必须不是`FROZEN`状态
 - 攻击者的想法
     1. 需要知道 UEFI 密码
     2. 需要能在 BootManager 期间运行自己的代码获取 NVRAM（BS 标识是`ExitBootServices()`前可用）

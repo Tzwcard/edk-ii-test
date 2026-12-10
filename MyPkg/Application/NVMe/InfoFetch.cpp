@@ -45,11 +45,11 @@ STATIC
 EFI_STATUS
 NVMeFetchIdentifyInfo (OUT UINT8 *Buffer, IN EFI_NVM_EXPRESS_PASS_THRU_PROTOCOL *Nvme)
 {
-  EFI_NVM_EXPRESS_COMMAND                  Command    = {0};
-  EFI_NVM_EXPRESS_COMPLETION               Completion = {0};
-  EFI_NVM_EXPRESS_PASS_THRU_COMMAND_PACKET Packet     = {0};
+  EFI_NVM_EXPRESS_COMMAND                  Command    = {};
+  EFI_NVM_EXPRESS_COMPLETION               Completion = {};
+  EFI_NVM_EXPRESS_PASS_THRU_COMMAND_PACKET Packet     = {};
   EFI_STATUS                               Status     = EFI_SUCCESS;
-  NVME_CQ                                  Cq         = {0};
+  NVME_CQ                                  Cq         = {};
 
   STATIC_ASSERT (sizeof (Cq) == sizeof (Completion), "NVMe CQ size not matched");
 
@@ -106,12 +106,12 @@ NVMeSecurityReceive (
   IN OUT UINT32                            *Length
   )
 {
-  EFI_NVM_EXPRESS_COMMAND                  Command    = { 0 };
-  EFI_NVM_EXPRESS_COMPLETION               Completion = { 0 };
-  EFI_NVM_EXPRESS_PASS_THRU_COMMAND_PACKET Packet     = { 0 };
+  EFI_NVM_EXPRESS_COMMAND                  Command    = {};
+  EFI_NVM_EXPRESS_COMPLETION               Completion = {};
+  EFI_NVM_EXPRESS_PASS_THRU_COMMAND_PACKET Packet     = {};
   EFI_STATUS                               Status     = EFI_SUCCESS;
   UINT32                                   Requested  = 0;
-  NVME_CQ                                  Cq         = {0};
+  NVME_CQ                                  Cq         = {};
 
   if (Length == NULL) { return EFI_INVALID_PARAMETER; }
   Requested = *Length;
@@ -121,10 +121,10 @@ NVMeSecurityReceive (
   ZeroMem (Buffer, Requested);
 
   Command.Cdw0.Opcode = NVME_ADMIN_SECURITY_RECEIVE_CMD;
-  Command.Flags       = CDW10_VALID | CDW11_VALID;
   Command.Cdw10       = ((UINT32)SecurityProtocol << 24) |
                         ((UINT32)ProtocolSpecific << 8);
   Command.Cdw11       = Requested;
+  Command.Flags       = CDW10_VALID | CDW11_VALID;
 
   Packet.QueueType      = NVME_ADMIN_QUEUE;
   Packet.CommandTimeout = NVME_COMMAND_TIMEOUT;
@@ -155,8 +155,8 @@ STATIC
 BOOLEAN
 NVMeIdentifyParse (OUT NVME_DRIVE_INFO *Info, IN CONST UINT8 *Buffer, IN UINTN Size)
 {
-  NVME_DRIVE_INFO            Parsed   = {0};
-  NVME_ADMIN_CONTROLLER_DATA Identify = {0};
+  NVME_DRIVE_INFO            Parsed   = {};
+  NVME_ADMIN_CONTROLLER_DATA Identify = {};
 
   if (Buffer == NULL || Info == NULL || Size < sizeof (Identify)) { return FALSE; }
 
