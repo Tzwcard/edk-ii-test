@@ -1,8 +1,8 @@
-# AtaPassUtil.efi — 可在 UefiMain 中调用的 EF / ATA Security 接口
+# AtaPassUtil.efi — ATA Device Server Password Security Protocol（0xEF）
 
 **默认入口仅列设备、查询 EF 状态，不修改任何磁盘。**
 设置密码、解锁、禁用、冻结及擦除接口均已实现，但默认 `Main.c` 不调用它们。
-这不是已经带命令解析的交互式密码工具；按你的要求，由你在 `UefiMain` 中明确选择设备和调用函数。
+调用者在 `UefiMain` 中明确选择设备并调用所需接口。
 
 ## 文件与产物
 
@@ -57,7 +57,7 @@ AtaPassConfirmPermanentDataLoss
 
 所有磁盘操作都通过 `EFI_STORAGE_SECURITY_COMMAND_PROTOCOL`，使用协议 `0xEF`。
 协议特定值经 `SwapBytes16()` 传给固件，与 EDK II 存储安全传输实现匹配。
-密码参数块按 SAT 格式构造为 36 字节，不是直接发送 ATA 512 字节命令参数块。
+密码参数块按各操作的 SAT 定义构造为 36 字节。
 
 ## 只读调用示例
 

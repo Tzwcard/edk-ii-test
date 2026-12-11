@@ -20,7 +20,7 @@
 - 需要：
     - `NVMe` 信息获取（[NVMe/InfoFetch.cpp](./NVMe/InfoFetch.cpp)） - [NVMeDisp](../ProofOfConcept/NVMeDisp/README.md)
     - `NVMe - TCG OPAL` 协议通讯（[NVMe/TCGOpalSecurity.c](./NVMe/TCGOpalSecurity.c)） - [OpalTest](../ProofOfConcept/OpalTest/README.md)
-    - `NVMe - ATA PassThru` 协议通讯（[NVMe/ATASecurity.c](./NVMe/ATASecurity.c)） - [AtaPassUtil](../ProofOfConcept/AtaPassUtil/README.md)
+    - `ATA Device Server Password Security Protocol（0xEF）`，通过 NVMe Security Send/Receive 通讯（[NVMe/NVMeSecurity.h](./NVMe/NVMeSecurity.h)） - [AtaPassUtil](../ProofOfConcept/AtaPassUtil/README.md)
     - `TPM` 信息封入（[TPM/Seal.c](./TPM/Seal.c)） - [TPMOps](../ProofOfConcept/TPMOps/README.md)
     - `NVRAM` 数据读写（[NVRAM/ReadWrite.c](./NVRAM/ReadWrite.c)） - [UEFINVTest](../ProofOfConcept/UEFINVTest/README.md)
     - `Key Delivery Function` 密钥生成算法，需要跟初始化端同等（[KDF/Generate.c](./KDF/Generate.c)）
@@ -32,7 +32,7 @@
 - 需要：
     - `NVMe` 信息获取（[NVMe/InfoFetch.cpp](./NVMe/InfoFetch.cpp)） - [NVMeDisp](../ProofOfConcept/NVMeDisp/README.md)
     - `NVMe - TCG OPAL` 协议通讯（[NVMe/TCGOpalSecurity.c](./NVMe/TCGOpalSecurity.c)） - [OpalTest](../ProofOfConcept/OpalTest/README.md)
-    - `NVMe - ATA PassThru` 协议通讯（[NVMe/ATASecurity.c](./NVMe/ATASecurity.c)） - [AtaPassUtil](../ProofOfConcept/AtaPassUtil/README.md)
+    - `ATA Device Server Password Security Protocol（0xEF）`，通过 NVMe Security Send/Receive 通讯（[NVMe/NVMeSecurity.h](./NVMe/NVMeSecurity.h)） - [AtaPassUtil](../ProofOfConcept/AtaPassUtil/README.md)
     - `TPM` 信息解封（[TPM/Unseal.c](./TPM/Unseal.c)） - [TPMOps](../ProofOfConcept/TPMOps/README.md)
     - `NVRAM` 数据读（[NVRAM/ReadWrite.c](./NVRAM/ReadWrite.c)） - [UEFINVTest](../ProofOfConcept/UEFINVTest/README.md)
 
@@ -40,12 +40,13 @@
 
 > 所有步骤的简略描述
 
-0. 硬盘准备
+0. 硬盘准备，使用`NVMeSecurityInit`（待定）
     1. 使用`KDFM(nvme_info, salt)`生成 nvme 管理密码作为`ATA: Master`/`TCG: SID/admin1`密码初始化
     2. 使用`FOO(info, salt)`生成对应 info 的 secret 作为用户密码生成材料，初始盘 info 为其自身信息
     3. 使用`KDF(secret, serial_num, ...)`生成 nvme 用户密码作为`ATA: User`/`TCG: user1`密码
     3. （TCG OPAL）设置`lock-range->global`
     4. （可选）目前镜像会封入初次启动解锁`luks`分区的随机密钥，然后初次启动脚本会再重新生成密钥替换初次的随机密钥。所以我们可以先把系统在这一步写入，不用再在实际机器上安装？
+    5. （可选）在支持`MBRShadowing`的情况下设置`MBREnable=1`并上传空白`PBA/LBA0`，但是记得解锁时设置`MBRDone=1`，使其在未解密状态下不会有`I/O ERROR`而是直接显示为未格式化硬盘
 1. 首次出厂，使用`SealSecret`的 EFI 程序封入 secret
     > 运行于目标机器，因为需要把秘密封进其 TPM 内
     > 

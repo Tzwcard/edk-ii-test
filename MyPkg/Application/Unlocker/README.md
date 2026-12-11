@@ -11,7 +11,7 @@
     - 本程序设计在`BootManager`之前，在这里防止用某种方法关闭`Secure Boot`后想通过某些办法获取这份 UEFI 变量
     - 主控材料按下文 PCR15 阶段策略解封；Linux LUKS2 使用 PCR7 + PCR15，不要求主控材料也绑定 PCR7
 3. 检查是否存在并只存在单个 NVMe 硬盘，不存在则退出
-4. 检查 NVMe 安全设置，如果不支持 SSC 或不支持 ATA 透传 → ATA 安全特性则退出
+4. 检查 NVMe 安全设置，如果不支持 SSC 或不支持 ATA Device Server Password Security Protocol（0xEF）则退出
     - 同时检查锁定状态；使能但已解锁时可跳过主控解锁，但不能直接退出并跳过交接前的 PCR15 阶段关闭
 5. 获取型号以及序列号（Model 和 Serial），获取失败则退出
 6. 打开并读取 UEFI 变量，获取数据，失败则退出

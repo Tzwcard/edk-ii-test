@@ -8,7 +8,7 @@
 ## 执行逻辑
 
 1. 检查是否存在并只存在单个 NVMe 硬盘，不存在则退出
-2. 检查 NVMe 安全设置，如果不支持 SSC 或不支持 ATA 透传 → ATA 安全特性则退出
+2. 检查 NVMe 安全设置，如果不支持 SSC 或不支持 ATA Device Server Password Security Protocol（0xEF）则退出
 3. 获取型号以及序列号（Model 和 Serial），获取失败则退出
 4. 使用`GenSecret_User(Model, Serial, secret)`生成用户密码材料 `og_nvme_secret` (Original NVMe Drive Secret)
     - 在 TCG OPAL/Pyrite SSC 下为 User1 密码材料
