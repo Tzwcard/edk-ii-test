@@ -24,13 +24,7 @@ TCGSecurity::TCGSecurity(
 }
 
 TCGSecurity::~TCGSecurity() {
-    _Wipe(&_session, sizeof(_session));
-}
-
-VOID TCGSecurity::_Wipe(IN OUT VOID *Data, IN UINTN Size) {
-    if (Data != NULL) {
-        ZeroMem(Data, Size);
-    }
+    ZeroMem(&_session, sizeof(_session));
 }
 
 CONST TCG_SECURITY_RESULT &TCGSecurity::GetLastResult() const {
@@ -58,7 +52,7 @@ EFI_STATUS EFIAPI TCGSecurity::_AlignedSend(
     EFI_STATUS Status = Self->_backend->SendData(
         Self->_backend, MediaId, Timeout, Protocol, Specific, Size, Buffer
     );
-    _Wipe(Buffer, EFI_PAGES_TO_SIZE(Pages));
+    ZeroMem(Buffer, EFI_PAGES_TO_SIZE(Pages));
     FreeAlignedPages(Buffer, Pages);
     if (Status != EFI_SUCCESS) {
         Self->_result.TransportStatus = EFI_ERROR(Status) ? Status : EFI_DEVICE_ERROR;
@@ -94,7 +88,7 @@ EFI_STATUS EFIAPI TCGSecurity::_AlignedReceive(
     } else if (!EFI_ERROR(Status)) {
         Status = EFI_COMPROMISED_DATA;
     }
-    _Wipe(Buffer, EFI_PAGES_TO_SIZE(Pages));
+    ZeroMem(Buffer, EFI_PAGES_TO_SIZE(Pages));
     FreeAlignedPages(Buffer, Pages);
     if (Status != EFI_SUCCESS) {
         Self->_result.TransportStatus = Status;
@@ -338,7 +332,7 @@ TCG_RESULT TCGSecurity::_SetMbrDone(VOID) {
     ERROR_CHECK(TcgEndPacket(&Create));
     ERROR_CHECK(TcgEndComPacket(&Create, &SendSize));
     TCG_RESULT Result = _Exchange(Buffer, SendSize);
-    _Wipe(Buffer, sizeof(Buffer));
+    ZeroMem(Buffer, sizeof(Buffer));
     return Result;
 }
 

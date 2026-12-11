@@ -218,7 +218,7 @@ if (Status != EFI_SUCCESS) {
 - 完整安全接口需包含上述三组共六个文件及 `Util/ValueAccess.h/.cpp`，依赖 `MdePkg`、`SecurityPkg`，以及 `BaseLib`、
   `BaseMemoryLib`、`MemoryAllocationLib`、`DebugLib`、`UefiBootServicesTableLib`、
   `TcgStorageOpalLib`、`TcgStorageCoreLib`；Opal 库另需平台的 TimerLib 等映射。
-  若仅使用 `NVMeCommand`，只需其两个文件及 `MdePkg`、`BaseLib`、`BaseMemoryLib`、
+  若仅使用 `NVMeCommand`，需其两个文件、`Util/ValueAccess.h/.cpp` 及 `MdePkg`、`BaseLib`、`BaseMemoryLib`、
   `MemoryAllocationLib`，不需要 `SecurityPkg` 或 TCG 库。
 - Ubuntu-24.04 WSL：
   - `bash scripts/test-nvram-opal-migrate.sh`：严格编译、ASan/UBSan mock，使用真实 EDK Core token 构造/解析；

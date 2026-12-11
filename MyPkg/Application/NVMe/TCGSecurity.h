@@ -74,7 +74,6 @@ private:
     OPAL_SESSION _session;
     TCG_SECURITY_RESULT _result;
 
-    static VOID _Wipe(IN OUT VOID *Data, IN UINTN Size);
     static EFI_STATUS EFIAPI _AlignedSend(
         IN EFI_STORAGE_SECURITY_COMMAND_PROTOCOL *This, IN UINT32 MediaId, IN UINT64 Timeout,
         IN UINT8 Protocol, IN UINT16 Specific, IN UINTN Size, IN VOID *Data

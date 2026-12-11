@@ -3,6 +3,7 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 #include "NVMeCommand.h"
+#include "../Util/ValueAccess.h"
 extern "C" {
 #include <IndustryStandard/Nvme.h>
 #include <Library/BaseLib.h>
@@ -13,16 +14,6 @@ extern "C" {
 namespace {
 constexpr UINT32 TransferLimit = 65536;
 
-VOID Wipe(VOID *Data, UINTN Size) {
-    ZeroMem(Data, Size);
-}
-VOID CopyText(CHAR8 *To, CONST UINT8 *From, UINTN Length) {
-    CopyMem(To, From, Length);
-    while (Length != 0 && (To[Length - 1] == ' ' || To[Length - 1] == '\0')) {
-        Length--;
-    }
-    To[Length] = '\0';
-}
 }
 
 NVMeCommand::NVMeCommand(IN EFI_NVM_EXPRESS_PASS_THRU_PROTOCOL *Controller)
@@ -115,7 +106,7 @@ EFI_STATUS NVMeCommand::Command(
             *Transferred = Packet.TransferLength;
         }
     }
-    Wipe(Buffer, EFI_PAGES_TO_SIZE(Pages));
+    ZeroMem(Buffer, EFI_PAGES_TO_SIZE(Pages));
     FreeAlignedPages(Buffer, Pages);
     return Status;
 }
@@ -197,9 +188,10 @@ EFI_STATUS NVMeCommand::ReadIdentity(OUT NVME_IDENTITY *Identity) {
         return EFI_COMPROMISED_DATA;
     }
 
-    CopyText(Identity->Serial,   Buffer + 4 , 20); // Identify.Sn：序列号
-    CopyText(Identity->Model,    Buffer + 24, 40); // Identify.Mn：型号
-    CopyText(Identity->Firmware, Buffer + 64, 8);  // Identify.Fr：固件版本
+    // 输出结构已清零，各文本数组比协议字段多一个字节，保留末尾 NUL。
+    GetText(Identity->Serial,   Buffer + 4 , 20); // Identify.Sn：序列号
+    GetText(Identity->Model,    Buffer + 24, 40); // Identify.Mn：型号
+    GetText(Identity->Firmware, Buffer + 64, 8);  // Identify.Fr：固件版本
 
     Identity->SecuritySendReceiveSupported = (Buffer[256] & BIT0) != 0; // Identify.Oacs：安全收发命令支持位
     return EFI_SUCCESS;
