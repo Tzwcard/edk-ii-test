@@ -8,6 +8,8 @@ extern "C" {
 #include <Library/BaseMemoryLib.h>
 }
 
+#include "../Util/DebugPrint.h"
+
 #define NVME_TCG_DISCOVERY_SEEN_TPER       BIT0
 #define NVME_TCG_DISCOVERY_SEEN_LOCKING    BIT1
 #define NVME_TCG_DISCOVERY_SEEN_OPAL_V1    BIT2
@@ -88,6 +90,14 @@ EFI_STATUS ParseDiscovery(
             Parsed.LockingFeature.MbrEnabled         = (Feature[4] & BIT4) != 0;
             Parsed.LockingFeature.MbrDone            = (Feature[4] & BIT5) != 0;
             Parsed.LockingFeature.MbrShadowSupported = (Feature[4] & BIT6) == 0;
+
+            LOG_I("Level 0 Discovery: Features: [%d] '%a'\r\n", Parsed.LockingFeature.LockingSupported,    "Locking Supported");
+            LOG_I("Level 0 Discovery: Features: [%d] '%a'\r\n", Parsed.LockingFeature.LockingEnabled,      "Locking Enabled");
+            LOG_I("Level 0 Discovery: Features: [%d] '%a'\r\n", Parsed.LockingFeature.Locked,              "Locked");
+            LOG_I("Level 0 Discovery: Features: [%d] '%a'\r\n", Parsed.LockingFeature.MediaEncryption,     "Media Encryption");
+            LOG_I("Level 0 Discovery: Features: [%d] '%a'\r\n", Parsed.LockingFeature.MbrEnabled,          "MBR Enabled");
+            LOG_I("Level 0 Discovery: Features: [%d] '%a'\r\n", Parsed.LockingFeature.MbrDone,             "MBR Done");
+            LOG_I("Level 0 Discovery: Features: [%d] '%a'\r\n", !Parsed.LockingFeature.MbrShadowSupported, "MBR Shadowing Not Supported");
             break;
         }
         case TCG_FEATURE_OPAL_SSC_V1_0_0: {
@@ -134,7 +144,11 @@ EFI_STATUS ParseDiscovery(
                 Parsed.BaseComId = BaseComId;
                 Parsed.NumberOfComIds = Count;
             }
+            LOG_I("Level 0 Discovery: TCG SSC: %d\r\n", Kind);
+        } else {
+            LOG_W("Level 0 Discovery: TCG SSC not available\r\n");
         }
+        
         Offset += Length + 4;
     }
     if ((Seen & NVME_TCG_DISCOVERY_REQUIRED_FEATURES) != NVME_TCG_DISCOVERY_REQUIRED_FEATURES || !Sync ||
@@ -160,7 +174,7 @@ CONST TCG_SECURITY_RESULT &NVMeSecurity::GetLastTcgResult() const { return _last
 
 EFI_STATUS NVMeSecurity::ReadDiscovery(OUT NVME_TCG_DISCOVERY *Discovery) {
     // 命令：TCG_OPAL_SECURITY_PROTOCOL_1 + ComID 1，读取 Level 0 Discovery
-    //                                                 -> Parse 处理所有 Discovery 数据
+    //                                             -> Parse 处理所有 Discovery 数据
     _ResetResult();
     if (Discovery == NULL) {
         return EFI_INVALID_PARAMETER;
@@ -182,8 +196,8 @@ EFI_STATUS NVMeSecurity::ReadDiscovery(OUT NVME_TCG_DISCOVERY *Discovery) {
 
 EFI_STATUS NVMeSecurity::ReadSecurityProtocols(OUT NVME_SECURITY_PROTOCOLS *Protocols) {
     // 命令：TCG_SECURITY_PROTOCOL_INFO -> 获取可用协议
-    //                                        0x01 TCG_OPAL_SECURITY_PROTOCOL_1 （Level 0 Discovery)
-    //                                        0xEF TCG_SECURITY_PROTOCOL_ATA_DEVICE_SERVER_PASS (ATA 密码安全协议)
+    //                                     0x01 TCG_OPAL_SECURITY_PROTOCOL_1 （Level 0 Discovery)
+    //                                     0xEF TCG_SECURITY_PROTOCOL_ATA_DEVICE_SERVER_PASS (ATA 密码安全协议)
     _ResetResult();
     if (Protocols == NULL) {
         return EFI_INVALID_PARAMETER;
@@ -216,9 +230,11 @@ EFI_STATUS NVMeSecurity::ReadSecurityProtocols(OUT NVME_SECURITY_PROTOCOLS *Prot
     for (UINTN Index = 0; Index < Count; Index++) {
         if (ProtocolList[8 + Index] == TCG_OPAL_SECURITY_PROTOCOL_1) {
             Parsed.TcgSscSupported = TRUE;
+            LOG_I("Proto list: '%s' available\r\n", "TCG_OPAL_SECURITY_PROTOCOL_1");
         }
         if (ProtocolList[8 + Index] == TCG_SECURITY_PROTOCOL_ATA_DEVICE_SERVER_PASS) {
             Parsed.AtaSecuritySupported = TRUE;
+            LOG_I("Proto list: '%s' available\r\n", "TCG_SECURITY_PROTOCOL_ATA_DEVICE_SERVER_PASS");
         }
     }
     *Protocols = Parsed;
@@ -272,6 +288,7 @@ EFI_STATUS NVMeSecurity::ReadAtaSecurityStatus(OUT NVME_ATA_SECURITY_STATUS *Ata
 
     Parsed.ProtocolSupported = TRUE;
     Parsed.SecurityFeature.Supported = (Flag & BIT0) != 0;
+    LOG_I("ATA Security: %a\r\n", Parsed.SecurityFeature.Supported ? "Supported" : "Not Supported");
     if (Parsed.SecurityFeature.Supported) {
         Parsed.SecurityFeature.Enabled                   = (Flag & BIT1) != 0;
         Parsed.SecurityFeature.Locked                    = (Flag & BIT2) != 0;
@@ -282,6 +299,16 @@ EFI_STATUS NVMeSecurity::ReadAtaSecurityStatus(OUT NVME_ATA_SECURITY_STATUS *Ata
         Parsed.SecurityFeature.SecurityEraseTime         = GetBe16(Buffer + 2);
         Parsed.SecurityFeature.EnhancedSecurityEraseTime = GetBe16(Buffer + 4);
         Parsed.SecurityFeature.MasterPasswordIdentifier  = GetBe16(Buffer + 6);
+
+        LOG_I("ATA Security: Features: [%d] '%a'\r\n", Parsed.SecurityFeature.Enabled,                "S_ENABLD");
+        LOG_I("ATA Security: Features: [%d] '%a'\r\n", Parsed.SecurityFeature.Locked,                 "LOCKED");
+        LOG_I("ATA Security: Features: [%d] '%a'\r\n", Parsed.SecurityFeature.Frozen,                 "FROZEN");
+        LOG_I("ATA Security: Features: [%d] '%a'\r\n", Parsed.SecurityFeature.CountExpired,           "PWCNTEX");
+        LOG_I("ATA Security: Features: [%d] '%a'\r\n", Parsed.SecurityFeature.EnhancedEraseSupported, "EN_ER_SUP");
+        LOG_I("ATA Security: Features: [%d] '%a'\r\n", Parsed.SecurityFeature.MaximumSecurityLevel,   "MAXSET");
+        LOG_I("ATA Security: Features: [0x%04x] '%a'\r\n", Parsed.SecurityFeature.SecurityEraseTime,         "SECURITY ERASE TIME");
+        LOG_I("ATA Security: Features: [0x%04x] '%a'\r\n", Parsed.SecurityFeature.EnhancedSecurityEraseTime, "ENHANCED SECURITY ERASE TIME");
+        LOG_I("ATA Security: Features: [0x%04x] '%a'\r\n", Parsed.SecurityFeature.MasterPasswordIdentifier,  "MASTER PASSWORD IDENTIFIER");
     }
     *Ata = Parsed;
     return EFI_SUCCESS;

@@ -11,6 +11,8 @@ extern "C" {
 #include <Library/MemoryAllocationLib.h>
 }
 
+#include "../Util/DebugPrint.h"
+
 namespace {
 constexpr UINT32 TransferLimit = 65536;
 
@@ -52,8 +54,9 @@ EFI_STATUS NVMeCommand::Command(
         return Status;
     }
     // 只实现 Identify (06h)、Security Send/Recv (81h, 82h)
-    if (Opcode != NVME_ADMIN_IDENTIFY_CMD && Opcode != NVME_ADMIN_SECURITY_SEND_CMD &&
-        Opcode != NVME_ADMIN_SECURITY_RECEIVE_CMD) {
+    if (Opcode != NVME_ADMIN_IDENTIFY_CMD
+        && Opcode != NVME_ADMIN_SECURITY_SEND_CMD
+        && Opcode != NVME_ADMIN_SECURITY_RECEIVE_CMD) {
         return EFI_UNSUPPORTED;
     }
     if (Data == NULL || Size == 0 || Size > TransferLimit) {
@@ -91,6 +94,7 @@ EFI_STATUS NVMeCommand::Command(
     STATIC_ASSERT(sizeof(Cq) == sizeof(Completion), "NVMe completion size");
     CopyMem(&Cq, &Completion, sizeof(Cq));
     if (Status == EFI_SUCCESS && (Cq.Sct != 0 || Cq.Sc != 0)) {
+        LOG_E("NVMe command %02x failed: SCT=%u SC=0x%02x\r\n", Opcode, (UINT32)Cq.Sct, (UINT16)Cq.Sc);
         Status = EFI_DEVICE_ERROR;
     } else if (Status != EFI_SUCCESS && !EFI_ERROR(Status)) {
         Status = EFI_DEVICE_ERROR;
@@ -98,6 +102,11 @@ EFI_STATUS NVMeCommand::Command(
     if (Status == EFI_SUCCESS) {
         if (Packet.TransferLength == 0 || Packet.TransferLength > Size ||
             (Opcode == NVME_ADMIN_SECURITY_SEND_CMD && Packet.TransferLength != Size)) {
+            LOG_E("Unexpected NVMe command %02x response length: %u / %u bytes\r\n",
+                Opcode,
+                Packet.TransferLength,
+                (UINT32)Size
+            );
             Status = EFI_COMPROMISED_DATA;
         } else {
             if (Opcode != NVME_ADMIN_SECURITY_SEND_CMD) {

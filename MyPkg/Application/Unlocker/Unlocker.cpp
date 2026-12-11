@@ -25,5 +25,7 @@
   DXE 程序未知点太多，需要更多信息
   暂定执行与 DXE 阶段最后
 
+  ED: 忽略上述内容，具体定义做到 README.md
+
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
