@@ -1,8 +1,8 @@
 /** @file
-  Only User1 unlock and User1 MBR Done. No physical operations run automatically.
+  User1 Global Range 查询、解锁及 MBR Done 设置；所有操作均由调用者显式发起。
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
-#include "TCGOpal-Migrate.h"
+#include "TCGSecurity.h"
 extern "C" {
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
@@ -11,7 +11,7 @@ extern "C" {
 #include <Library/UefiBootServicesTableLib.h>
 }
 
-TCGOpalMigrate::TCGOpalMigrate(
+TCGSecurity::TCGSecurity(
     IN EFI_STORAGE_SECURITY_COMMAND_PROTOCOL *Sscp, IN UINT32 MediaId,
     IN UINT16 BaseComId, IN UINTN IoAlign
 ) : _backend(Sscp), _media_id(MediaId), _base_com_id(BaseComId), _io_align(IoAlign) {
@@ -23,30 +23,27 @@ TCGOpalMigrate::TCGOpalMigrate(
     _aligned.Owner = this;
 }
 
-TCGOpalMigrate::~TCGOpalMigrate() {
+TCGSecurity::~TCGSecurity() {
     _Wipe(&_session, sizeof(_session));
 }
 
-VOID TCGOpalMigrate::_Wipe(IN OUT VOID *Data, IN UINTN Size) {
-    volatile UINT8 *Byte = (volatile UINT8 *)Data;
-    if (Byte != NULL) {
-        while (Size-- != 0) {
-            *Byte++ = 0;
-        }
+VOID TCGSecurity::_Wipe(IN OUT VOID *Data, IN UINTN Size) {
+    if (Data != NULL) {
+        ZeroMem(Data, Size);
     }
 }
 
-CONST TCG_OPAL_MIGRATE_RESULT &TCGOpalMigrate::GetLastResult() const {
+CONST TCG_SECURITY_RESULT &TCGSecurity::GetLastResult() const {
     return _result;
 }
 
-// The EDK Opal library uses stack buffers. Forward through the same aligned
-// bounce-buffer approach as OpalTest; never assume those stack buffers satisfy IoAlign.
-EFI_STATUS EFIAPI TCGOpalMigrate::_AlignedSend(
+// EDK Opal 库使用栈缓冲区，此处通过对齐中转缓冲区转发请求。
+// 栈缓冲区本身不保证满足后端的 IoAlign 要求。
+EFI_STATUS EFIAPI TCGSecurity::_AlignedSend(
     IN EFI_STORAGE_SECURITY_COMMAND_PROTOCOL *This, IN UINT32 MediaId, IN UINT64 Timeout,
     IN UINT8 Protocol, IN UINT16 Specific, IN UINTN Size, IN VOID *Data
 ) {
-    TCGOpalMigrate *Self = ((ALIGNED_SSCP *)This)->Owner;
+    TCGSecurity *Self = ((ALIGNED_SSCP *)This)->Owner;
     if (Data == NULL || Size == 0 || Size > 65536) {
         return EFI_INVALID_PARAMETER;
     }
@@ -69,11 +66,11 @@ EFI_STATUS EFIAPI TCGOpalMigrate::_AlignedSend(
     return Status == EFI_SUCCESS || EFI_ERROR(Status) ? Status : EFI_DEVICE_ERROR;
 }
 
-EFI_STATUS EFIAPI TCGOpalMigrate::_AlignedReceive(
+EFI_STATUS EFIAPI TCGSecurity::_AlignedReceive(
     IN EFI_STORAGE_SECURITY_COMMAND_PROTOCOL *This, IN UINT32 MediaId, IN UINT64 Timeout,
     IN UINT8 Protocol, IN UINT16 Specific, IN UINTN Size, OUT VOID *Data, OUT UINTN *Transferred
 ) {
-    TCGOpalMigrate *Self = ((ALIGNED_SSCP *)This)->Owner;
+    TCGSecurity *Self = ((ALIGNED_SSCP *)This)->Owner;
     if (Data == NULL || Transferred == NULL || Size == 0 || Size > 65536) {
         return EFI_INVALID_PARAMETER;
     }
@@ -105,7 +102,7 @@ EFI_STATUS EFIAPI TCGOpalMigrate::_AlignedReceive(
     return Status;
 }
 
-EFI_STATUS TCGOpalMigrate::_MethodResult(IN TCG_RESULT Result, IN UINT8 MethodStatus) {
+EFI_STATUS TCGSecurity::_MethodResult(IN TCG_RESULT Result, IN UINT8 MethodStatus) {
     _result.Result = Result;
     _result.MethodStatus = MethodStatus;
     if (Result == TcgResultSuccess && MethodStatus == TCG_METHOD_STATUS_CODE_SUCCESS) {
@@ -117,8 +114,8 @@ EFI_STATUS TCGOpalMigrate::_MethodResult(IN TCG_RESULT Result, IN UINT8 MethodSt
     return MethodStatus == TCG_METHOD_STATUS_CODE_NOT_AUTHORIZED ? EFI_ACCESS_DENIED : EFI_DEVICE_ERROR;
 }
 
-EFI_STATUS TCGOpalMigrate::_StartUser1(IN CONST UINT8 *Pin, IN UINT32 PinSize) {
-    _result = TCG_OPAL_MIGRATE_RESULT{ TcgResultFailure, 0xFF, TcgResultSuccess, EFI_SUCCESS };
+EFI_STATUS TCGSecurity::_StartUser1(IN CONST UINT8 *Pin, IN UINT32 PinSize) {
+    _result = TCG_SECURITY_RESULT{ TcgResultFailure, 0xFF, TcgResultSuccess, EFI_SUCCESS };
     if (Pin == NULL || PinSize == 0 || PinSize > 32 ||
         _backend == NULL || _backend->SendData == NULL || _backend->ReceiveData == NULL ||
         _base_com_id == 0) {
@@ -132,7 +129,7 @@ EFI_STATUS TCGOpalMigrate::_StartUser1(IN CONST UINT8 *Pin, IN UINT32 PinSize) {
     _session.MediaId = _media_id;
     _session.OpalBaseComId = _base_com_id;
     UINT8 MethodStatus = 0xFF;
-    // Write=TRUE is mandatory in Opal; FALSE is optional. One auth attempt only.
+    // Opal 要求支持 Write=TRUE 会话，Write=FALSE 会话为可选能力；仅认证一次。
     TCG_RESULT Result = OpalStartSession(
         &_session, OPAL_UID_LOCKING_SP, TRUE, PinSize, Pin,
         OPAL_LOCKING_SP_USER1_AUTHORITY, &MethodStatus
@@ -140,7 +137,7 @@ EFI_STATUS TCGOpalMigrate::_StartUser1(IN CONST UINT8 *Pin, IN UINT32 PinSize) {
     return _MethodResult(Result, MethodStatus);
 }
 
-EFI_STATUS TCGOpalMigrate::_EndSession(IN EFI_STATUS Status) {
+EFI_STATUS TCGSecurity::_EndSession(IN EFI_STATUS Status) {
     _result.EndResult = OpalEndSession(&_session);
     if (!EFI_ERROR(Status) && _result.EndResult != TcgResultSuccess) {
         return EFI_ERROR(_result.TransportStatus) ? _result.TransportStatus : EFI_DEVICE_ERROR;
@@ -148,7 +145,7 @@ EFI_STATUS TCGOpalMigrate::_EndSession(IN EFI_STATUS Status) {
     return Status;
 }
 
-EFI_STATUS TCGOpalMigrate::UnlockUser1(IN CONST UINT8 *Pin, IN UINT32 PinSize) {
+EFI_STATUS TCGSecurity::UnlockUser1(IN CONST UINT8 *Pin, IN UINT32 PinSize) {
     EFI_STATUS Status = _StartUser1(Pin, PinSize);
     if (EFI_ERROR(Status)) {
         return Status;
@@ -158,9 +155,11 @@ EFI_STATUS TCGOpalMigrate::UnlockUser1(IN CONST UINT8 *Pin, IN UINT32 PinSize) {
     return _EndSession(_MethodResult(Result, MethodStatus));
 }
 
-// Send once. Receive polling handles only "not ready yet" packets; never replay
-// the Set request, reauthenticate, or choose a different authority.
-TCG_RESULT TCGOpalMigrate::_Exchange(IN OUT UINT8 Buffer[512], IN UINT32 SendSize) {
+// 请求只发送一次；接收轮询仅处理设备尚未准备好响应的情况。
+// 不重发 Set、不重新认证，也不切换认证身份。
+TCG_RESULT TCGSecurity::_Exchange(
+    IN OUT UINT8 Buffer[512], IN UINT32 SendSize, OUT TCG_PARSE_STRUCT *Response
+) {
     if (SendSize > 512) {
         return TcgResultFailureBufferTooSmall;
     }
@@ -199,6 +198,10 @@ TCG_RESULT TCGOpalMigrate::_Exchange(IN OUT UINT8 Buffer[512], IN UINT32 SendSiz
                 return TcgResultFailure;
             }
             ERROR_CHECK(TcgGetMethodStatus(&Parse, &_result.MethodStatus));
+            if (Response != NULL) {
+                // GetMethodStatus 在副本中查找状态；读取 Get 值前显式重置解析位置。
+                ERROR_CHECK(TcgInitTcgParseStruct(Response, Buffer, (UINT32)Transferred));
+            }
             return _result.MethodStatus == TCG_METHOD_STATUS_CODE_SUCCESS ? TcgResultSuccess : TcgResultFailure;
         }
         if (SwapBytes32(Header->OutstandingDataBE) == 0) {
@@ -218,11 +221,102 @@ TCG_RESULT TCGOpalMigrate::_Exchange(IN OUT UINT8 Buffer[512], IN UINT32 SendSiz
     return TcgResultFailure;
 }
 
-TCG_RESULT TCGOpalMigrate::_SetMbrDone(VOID) {
+TCG_RESULT TCGSecurity::_GetGlobalRange(OUT TCG_SECURITY_GLOBAL_RANGE *Range) {
     UINT8 Buffer[512] = {};
     UINT32 SendSize;
     TCG_CREATE_STRUCT Create;
-    // Exact tested PoC token sequence: MBRControl UID, Set Values, Done column 2.
+    TCG_PARSE_STRUCT Parse;
+    ERROR_CHECK(TcgInitTcgCreateStruct(&Create, Buffer, sizeof(Buffer)));
+    ERROR_CHECK(TcgStartComPacket(&Create, _base_com_id, _session.ComIdExtension));
+    ERROR_CHECK(TcgStartPacket(&Create, _session.TperSessionId, _session.HostSessionId, 0, 0, 0));
+    ERROR_CHECK(TcgStartSubPacket(&Create, 0));
+    ERROR_CHECK(TcgStartMethodCall(&Create, OPAL_LOCKING_SP_LOCKING_GLOBALRANGE, TCG_UID_METHOD_GET));
+    ERROR_CHECK(TcgStartParameters(&Create));
+    ERROR_CHECK(TcgAddStartList(&Create));
+    ERROR_CHECK(TcgAddStartName(&Create));
+    ERROR_CHECK(TcgAddUINT8(&Create, TCG_CELL_BLOCK_START_COLUMN_NAME));
+    ERROR_CHECK(TcgAddUINT8(&Create, 5)); // ReadLockEnabled 列
+    ERROR_CHECK(TcgAddEndName(&Create));
+    ERROR_CHECK(TcgAddStartName(&Create));
+    ERROR_CHECK(TcgAddUINT8(&Create, TCG_CELL_BLOCK_END_COLUMN_NAME));
+    ERROR_CHECK(TcgAddUINT8(&Create, 8)); // WriteLocked 列
+    ERROR_CHECK(TcgAddEndName(&Create));
+    ERROR_CHECK(TcgAddEndList(&Create));
+    ERROR_CHECK(TcgEndParameters(&Create));
+    ERROR_CHECK(TcgEndMethodCall(&Create));
+    ERROR_CHECK(TcgEndSubPacket(&Create));
+    ERROR_CHECK(TcgEndPacket(&Create));
+    ERROR_CHECK(TcgEndComPacket(&Create, &SendSize));
+    ERROR_CHECK(_Exchange(Buffer, SendSize, &Parse));
+    BOOLEAN Values[4] = {};
+    ERROR_CHECK(TcgGetNextStartList(&Parse));
+    ERROR_CHECK(TcgGetNextStartList(&Parse));
+    UINT8 Seen = 0;
+    for (UINTN Index = 0; Index < 4; Index++) {
+        UINT32 Column;
+        ERROR_CHECK(TcgGetNextStartName(&Parse));
+        ERROR_CHECK(TcgGetNextUINT32(&Parse, &Column));
+        if (Column < 5 || Column > 8 || (Seen & (1U << (Column - 5))) != 0) {
+            return TcgResultFailure;
+        }
+        Seen |= (UINT8)(1U << (Column - 5));
+        ERROR_CHECK(TcgGetNextBOOLEAN(&Parse, &Values[Column - 5]));
+        ERROR_CHECK(TcgGetNextEndName(&Parse));
+    }
+    ERROR_CHECK(TcgGetNextEndList(&Parse));
+    ERROR_CHECK(TcgGetNextEndList(&Parse));
+    ERROR_CHECK(TcgGetNextEndOfData(&Parse));
+    *Range = TCG_SECURITY_GLOBAL_RANGE{ Values[0], Values[1], Values[2], Values[3] };
+    return TcgResultSuccess;
+}
+
+EFI_STATUS TCGSecurity::ReadGlobalRangeUser1(
+    IN CONST UINT8 *Pin, IN UINT32 PinSize, OUT TCG_SECURITY_GLOBAL_RANGE *Range
+) {
+    if (Range == NULL) {
+        _result = TCG_SECURITY_RESULT{ TcgResultFailure, 0xFF, TcgResultSuccess, EFI_SUCCESS };
+        return EFI_INVALID_PARAMETER;
+    }
+    ZeroMem(Range, sizeof(*Range));
+    EFI_STATUS Status = _StartUser1(Pin, PinSize);
+    if (EFI_ERROR(Status)) {
+        return Status;
+    }
+    TCG_SECURITY_GLOBAL_RANGE Parsed = {};
+    _result.MethodStatus = 0xFF;
+    TCG_RESULT Result = _GetGlobalRange(&Parsed);
+    Status = _EndSession(_MethodResult(Result, _result.MethodStatus));
+    if (Status == EFI_SUCCESS) {
+        *Range = Parsed;
+    }
+    return Status;
+}
+
+EFI_STATUS TCGSecurity::UnlockAndVerifyUser1(IN CONST UINT8 *Pin, IN UINT32 PinSize) {
+    EFI_STATUS Status = _StartUser1(Pin, PinSize);
+    if (EFI_ERROR(Status)) {
+        return Status;
+    }
+    UINT8 MethodStatus = 0xFF;
+    TCG_RESULT Result = OpalUpdateGlobalLockingRange(&_session, FALSE, FALSE, &MethodStatus);
+    Status = _MethodResult(Result, MethodStatus);
+    if (Status == EFI_SUCCESS) {
+        TCG_SECURITY_GLOBAL_RANGE Range = {};
+        _result.MethodStatus = 0xFF;
+        Result = _GetGlobalRange(&Range);
+        Status = _MethodResult(Result, _result.MethodStatus);
+        if (Status == EFI_SUCCESS && (Range.ReadLocked || Range.WriteLocked)) {
+            Status = EFI_DEVICE_ERROR;
+        }
+    }
+    return _EndSession(Status);
+}
+
+TCG_RESULT TCGSecurity::_SetMbrDone(VOID) {
+    UINT8 Buffer[512] = {};
+    UINT32 SendSize;
+    TCG_CREATE_STRUCT Create;
+    // 使用已由 PoC 测试的令牌序列：MBRControl UID、Set Values、Done 列（2）。
     ERROR_CHECK(TcgInitTcgCreateStruct(&Create, Buffer, sizeof(Buffer)));
     ERROR_CHECK(TcgStartComPacket(&Create, _base_com_id, _session.ComIdExtension));
     ERROR_CHECK(TcgStartPacket(&Create, _session.TperSessionId, _session.HostSessionId, 0, 0, 0));
@@ -230,10 +324,10 @@ TCG_RESULT TCGOpalMigrate::_SetMbrDone(VOID) {
     ERROR_CHECK(TcgStartMethodCall(&Create, TCG_TO_UID(0, 0, 8, 3, 0, 0, 0, 1), TCG_UID_METHOD_SET));
     ERROR_CHECK(TcgStartParameters(&Create));
     ERROR_CHECK(TcgAddStartName(&Create));
-    ERROR_CHECK(TcgAddUINT8(&Create, 1)); // Values
+    ERROR_CHECK(TcgAddUINT8(&Create, 1)); // Values 参数
     ERROR_CHECK(TcgAddStartList(&Create));
     ERROR_CHECK(TcgAddStartName(&Create));
-    ERROR_CHECK(TcgAddUINT8(&Create, 2)); // Done only
+    ERROR_CHECK(TcgAddUINT8(&Create, 2)); // 仅设置 Done 列
     ERROR_CHECK(TcgAddBOOLEAN(&Create, TRUE));
     ERROR_CHECK(TcgAddEndName(&Create));
     ERROR_CHECK(TcgAddEndList(&Create));
@@ -248,7 +342,7 @@ TCG_RESULT TCGOpalMigrate::_SetMbrDone(VOID) {
     return Result;
 }
 
-EFI_STATUS TCGOpalMigrate::MbrDoneUser1(IN CONST UINT8 *Pin, IN UINT32 PinSize) {
+EFI_STATUS TCGSecurity::MbrDoneUser1(IN CONST UINT8 *Pin, IN UINT32 PinSize) {
     EFI_STATUS Status = _StartUser1(Pin, PinSize);
     if (EFI_ERROR(Status)) {
         return Status;
