@@ -6,6 +6,19 @@
 
 #include <Base.h>
 
+// 借用只读缓冲区；Length 为解析区域长度，Offset 为下次读取位置。
+struct VALUE_READER {
+  CONST UINT8 *Data;
+  UINTN Length;
+  UINTN Offset;
+};
+
+// 成功后推进 Offset；失败时不改变游标和输出。
+// Data 可为 NULL，表示仅跳过指定字节；返回指针借用原缓冲区。
+BOOLEAN ReadBytes(IN OUT VALUE_READER *Reader, IN UINTN Size, OUT CONST UINT8 **Data);
+BOOLEAN ReadBe16(IN OUT VALUE_READER *Reader, OUT UINT16 *Value);
+BOOLEAN ReadBe32(IN OUT VALUE_READER *Reader, OUT UINT32 *Value);
+
 UINT16 GetLe16 (IN CONST UINT8 *Data);
 UINT16 GetBe16 (IN CONST UINT8 *Data);
 

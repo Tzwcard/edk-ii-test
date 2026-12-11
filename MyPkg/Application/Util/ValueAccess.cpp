@@ -1,5 +1,39 @@
 #include "ValueAccess.h"
 
+BOOLEAN ReadBytes(IN OUT VALUE_READER *Reader, IN UINTN Size, OUT CONST UINT8 **Data)
+{
+  if (Reader == NULL || Reader->Offset > Reader->Length ||
+      Size > Reader->Length - Reader->Offset ||
+      (Reader->Data == NULL && (Reader->Length != 0 || Reader->Offset != 0 || Size != 0))) {
+    return FALSE;
+  }
+  if (Data != NULL) {
+    *Data = Reader->Data != NULL ? Reader->Data + Reader->Offset : NULL;
+  }
+  Reader->Offset += Size;
+  return TRUE;
+}
+
+BOOLEAN ReadBe16(IN OUT VALUE_READER *Reader, OUT UINT16 *Value)
+{
+  CONST UINT8 *Data;
+  if (Value == NULL || !ReadBytes(Reader, sizeof(*Value), &Data)) {
+    return FALSE;
+  }
+  *Value = GetBe16(Data);
+  return TRUE;
+}
+
+BOOLEAN ReadBe32(IN OUT VALUE_READER *Reader, OUT UINT32 *Value)
+{
+  CONST UINT8 *Data;
+  if (Value == NULL || !ReadBytes(Reader, sizeof(*Value), &Data)) {
+    return FALSE;
+  }
+  *Value = GetBe32(Data);
+  return TRUE;
+}
+
 UINT16 GetLe16 (IN CONST UINT8 *Data)
 {
   return (UINT16)(Data[0] | ((UINT16)Data[1] << 8));

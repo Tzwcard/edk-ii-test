@@ -11,9 +11,12 @@
 | 文件 | 职责 |
 | --- | --- |
 | `TPMCommand.h/.cpp` | TCG2 传输、BE 组包/有界解析、能力检查、PCR Read、显式 Extend、固件测量扩展 |
-| `TPMSecurity.h/.cpp` | 基于当前 SHA256 PCR 状态的 Seal/Unseal、临时资源清理、记录 Encode/Decode |
+| `TPMSecurity.h/.cpp` | 基于当前 SHA256 PCR 状态的 Seal/Unseal、临时资源清理 |
+| `TPMBlob.h/.cpp` | `TPM_SEALED_BLOB`、格式常量、对象模板校验、记录 Encode/Decode；不访问 TPM |
 
 高层通过私有实现继承复用命令层，不向外暴露通用原始命令构造器，无虚函数/堆分配。
+响应解析使用 `Util/ValueAccess` 的 `VALUE_READER`、`ReadBytes()`、
+`ReadBe16()` 和 `ReadBe32()` 管理读取边界与位置；TPM 层负责 TPM2B 和授权区格式检查。
 
 ### 能力与边界
 
@@ -40,6 +43,7 @@
 
 ```cpp
 #include "TPMSecurity.h"
+#include "TPMBlob.h"
 extern "C" {
 #include <Library/BaseMemoryLib.h>
 }
@@ -56,7 +60,7 @@ if (Status != EFI_SUCCESS) {
 
 UINT8 Record[TPM_SEALED_RECORD_MAX];
 UINTN RecordSize = sizeof(Record);
-Status = Tpm.Encode(&Blob, Record, &RecordSize);
+Status = TPMBlob::Encode(&Blob, Record, &RecordSize);
 // 成功后由应用把 Record 的有效 RecordSize 字节写入 UEFI NVRAM。
 // Encode/Seal 均不会自动写变量或磁盘。
 ```
@@ -69,7 +73,7 @@ Seal 绑定调用时的当前 PCR，不是预测的未来 C 状态。工厂自�
 ```cpp
 TPMSecurity Tpm;
 TPM_SEALED_BLOB Blob = {};
-EFI_STATUS Status = Tpm.Decode(Record, RecordSize, &Blob);
+EFI_STATUS Status = TPMBlob::Decode(Record, RecordSize, &Blob);
 if (Status != EFI_SUCCESS) {
     return Status;
 }
@@ -155,9 +159,11 @@ PCR16 等部分 PCR 可单独复位，不能因 API 接受其索引就认为适�
 - 本接口从 **v1** 开始：magic 为 `TPMSEAL1`、version=1，
   40 字节头的 offset36 保存 SHA256 PCR mask。
   Encode/Decode 只处理这一种格式，拒绝未知 magic 和版本。
-- 四个文件及 `Util/ValueAccess.cpp` 一起加入调用者 INF，包含 `Util/ValueAccess.h`；依赖 `MdePkg`、`BaseMemoryLib`、
+- 三组共六个文件及 `Util/ValueAccess.cpp` 一起加入调用者 INF，包含 `Util/ValueAccess.h`；依赖 `MdePkg`、`BaseMemoryLib`、
   `UefiBootServicesTableLib`。C++ 标志仅模块内设置
   `-std=c++17 -ffreestanding -fno-exceptions -fno-rtti`，无 STL/new/delete。
+- 仅处理记录时使用 `TPMBlob.h/.cpp` 和 `Util/ValueAccess.h/.cpp`，
+  依赖 `MdePkg`、`BaseMemoryLib`，无需 TCG2 协议或运行时服务。
 - `bash scripts/test-tpm-security.sh`：严格编译、ASan/UBSan、20,000 次 codec/响应变异，
   私有 swtpm 的 PCR0/7/15/23 与 PCR7+15、扩展后拒绝、tpm2-tools 互操作、无口令旁路。
 - `bash scripts/test-tpm-security-edk.sh`：隔离 X64 GCC DEBUG/RELEASE 编译、链接、EFI 生成，
