@@ -44,6 +44,7 @@ public:
      * ProtocolSpecific 使用主机字节序的数值，调用者无需交换字节。
      * 这些基础传输接口不查询协议支持情况、不认证、不重试、
      * 不解释载荷，也不选择安全操作。
+     * Send 支持 Size=0、Data=NULL 的无载荷命令；Receive 仍要求非零长度。
      *
      * 说白了就是 Command(NVME_ADMIN_SECURITY_SEND_CMD, ...) 以及
      * Command(NVME_ADMIN_SECURITY_RECV_CMD, ...) Wrapper

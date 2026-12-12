@@ -59,18 +59,23 @@ EFI_STATUS NVMeCommand::Command(
         && Opcode != NVME_ADMIN_SECURITY_RECEIVE_CMD) {
         return EFI_UNSUPPORTED;
     }
-    if (Data == NULL || Size == 0 || Size > TransferLimit) {
+    BOOLEAN NoData = Opcode == NVME_ADMIN_SECURITY_SEND_CMD && Size == 0 && Data == NULL;
+    if ((!NoData && (Data == NULL || Size == 0)) ||
+        (Size == 0 && Data != NULL) || Size > TransferLimit) {
         return EFI_INVALID_PARAMETER;
     }
     UINTN Pages = EFI_SIZE_TO_PAGES(Size);
     UINTN Alignment = MAX((UINTN)_controller->Mode->IoAlign, (UINTN)EFI_PAGE_SIZE);
-    VOID *Buffer = AllocateAlignedPages(Pages, Alignment);
-    if (Buffer == NULL) {
-        return EFI_OUT_OF_RESOURCES;
-    }
-    ZeroMem(Buffer, EFI_PAGES_TO_SIZE(Pages));
-    if (Opcode == NVME_ADMIN_SECURITY_SEND_CMD) {
-        CopyMem(Buffer, Data, Size);
+    VOID *Buffer = NULL;
+    if (!NoData) {
+        Buffer = AllocateAlignedPages(Pages, Alignment);
+        if (Buffer == NULL) {
+            return EFI_OUT_OF_RESOURCES;
+        }
+        ZeroMem(Buffer, EFI_PAGES_TO_SIZE(Pages));
+        if (Opcode == NVME_ADMIN_SECURITY_SEND_CMD) {
+            CopyMem(Buffer, Data, Size);
+        }
     }
     EFI_NVM_EXPRESS_COMMAND NvmeCommand = {};
     EFI_NVM_EXPRESS_COMPLETION Completion = {};
@@ -100,7 +105,7 @@ EFI_STATUS NVMeCommand::Command(
         Status = EFI_DEVICE_ERROR;
     }
     if (Status == EFI_SUCCESS) {
-        if (Packet.TransferLength == 0 || Packet.TransferLength > Size ||
+        if ((!NoData && Packet.TransferLength == 0) || Packet.TransferLength > Size ||
             (Opcode == NVME_ADMIN_SECURITY_SEND_CMD && Packet.TransferLength != Size)) {
             LOG_E("Unexpected NVMe command %02x response length: %u / %u bytes\r\n",
                 Opcode,
@@ -115,8 +120,10 @@ EFI_STATUS NVMeCommand::Command(
             *Transferred = Packet.TransferLength;
         }
     }
-    ZeroMem(Buffer, EFI_PAGES_TO_SIZE(Pages));
-    FreeAlignedPages(Buffer, Pages);
+    if (Buffer != NULL) {
+        ZeroMem(Buffer, EFI_PAGES_TO_SIZE(Pages));
+        FreeAlignedPages(Buffer, Pages);
+    }
     return Status;
 }
 
@@ -124,7 +131,7 @@ EFI_STATUS NVMeCommand::Send(
     IN UINT8 Protocol, IN UINT16 ProtocolSpecific, IN UINTN Size, IN CONST VOID *Data,
     IN UINT64 Timeout
 ) {
-    if (Size == 0 || Size > TransferLimit) {
+    if (Size > TransferLimit || (Size == 0 && Data != NULL)) {
         return EFI_INVALID_PARAMETER;
     }
     UINT32 Transferred;

@@ -358,6 +358,37 @@ EFI_STATUS NVMeSecurity::UnlockAtaUser(IN CONST UINT8 *Password, IN UINT32 Passw
     return Status;
 }
 
+EFI_STATUS NVMeSecurity::FreezeAtaSecurity() {
+    _ResetResult();
+    NVME_ATA_SECURITY_STATUS Ata = {};
+    EFI_STATUS Status = ReadAtaSecurityStatus(&Ata);
+    if (Status != EFI_SUCCESS) {
+        return Status;
+    }
+    if (!Ata.ProtocolSupported || !Ata.SecurityFeature.Supported) {
+        return EFI_UNSUPPORTED;
+    }
+    if (Ata.SecurityFeature.Locked) {
+        return EFI_ACCESS_DENIED;
+    }
+    if (Ata.SecurityFeature.Frozen) {
+        return EFI_SUCCESS;
+    }
+    // SAT Freeze Lock：Specific=0005h，传输长度为零，不包含密码参数块。
+    Status = _commands.Send(
+        TCG_SECURITY_PROTOCOL_ATA_DEVICE_SERVER_PASS, ATA_SECURITY_FREEZE_LOCK, 0, NULL);
+    if (Status != EFI_SUCCESS) {
+        return Status;
+    }
+    Status = ReadAtaSecurityStatus(&Ata);
+    if (Status == EFI_SUCCESS &&
+        (!Ata.ProtocolSupported || !Ata.SecurityFeature.Supported ||
+         Ata.SecurityFeature.Locked || !Ata.SecurityFeature.Frozen)) {
+        return EFI_DEVICE_ERROR;
+    }
+    return Status;
+}
+
 EFI_STATUS NVMeSecurity::_Prepare(
     IN CONST UINT8 *Pin, IN UINT32 PinSize, OUT NVME_TCG_DISCOVERY *Discovery
 ) {

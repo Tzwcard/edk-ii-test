@@ -67,7 +67,8 @@ Event=NULL 表示同步调用。Flags 是 EDK PassThru 的字段有效性标记�
 中转区按页分配，对齐为 `max(Mode->IoAlign, EFI_PAGE_SIZE)`；
 IoAlign 为 0/1 可接受，大于 1 时必须是 2 的幂。
 
-- 传输长度为 1–65536 字节，失败时可写的 Transferred 输出为 0。
+- 接收长度为 1–65536 字节；发送另允许 Size=0、Data=NULL 的无载荷命令，
+  此时不分配中转缓冲区。失败时可写的 Transferred 输出为 0。
 - Send 先复制输入；Receive/Identify 成功后才从中转区复制结果。
 - 同时检查 PassThru 的 EFI_STATUS 和 NVMe Completion Queue 的 SCT/SC。
   EFI_SUCCESS 但 SCT/SC 非零仍返回 `EFI_DEVICE_ERROR`。
@@ -327,7 +328,7 @@ Security Protocol（SECP）及 Security Protocol Specific（SPSP）采用 SPC-5 
 
 调用前要求 Identify Controller 的 OACS 宣告 Security Send/Receive，
 且 Security Protocol Information（`0x00`）列表宣告 `0xEF`。
-本库提供该协议的只读状态查询和 User 密码解锁。
+本库提供该协议的只读状态查询、User 密码解锁及 Freeze Lock。
 
 ### ReadAtaSecurityStatus
 
@@ -383,7 +384,20 @@ Unlock 参数表另见 [SAT-4 r06 §12.5.3.3 Table 198，印刷页240 / PDF第26
 调用 `Send(0xEF, 2, 36, Buffer)`；包用完清零，不做字符串转换、补齐、Master 回退或重发。
 成功后重新读协议列表和状态，要求仍支持/启用且 Locked=0。
 状态不符返回 `EFI_DEVICE_ERROR`；读回失败返回对应错误。
-不解除 Frozen、不修改安全级别或密码，不进行其他 EF 操作。
+该解锁接口不解除 Frozen、不修改安全级别或密码，也不隐式执行 Freeze。
+
+### FreezeAtaSecurity
+
+1. 查询协议列表及 ATA 状态，确认支持 `0xEF` 和 ATA Security。
+2. `Locked=1` 返回 `EFI_ACCESS_DENIED`；未锁定且已 `Frozen=1` 时直接成功。
+3. 调用 `Send(0xEF, 5, 0, NULL)` 一次：NVMe Security Send，CDW10=`0xEF000500`、
+   CDW11=0、TransferLength=0、TransferBuffer=NULL。
+4. 成功后读回，要求仍支持该协议、`Locked=0`、`Frozen=1`，否则返回错误。
+
+Freeze 无密码参数块；定义见 T10/08-075r0 §12.a.3.1 Table 7 的 `0005h`。
+发送失败或超时不重试；读回失败也不重发。Freeze 的恢复条件由设备及平台规定。
+Unlocker 在 `UnlockAtaUser()` 成功并验证 `Locked=0` 后显式调用本接口，
+Freeze 失败上报业务错误，仍执行 PCR15 阶段关闭。
 
 ## 7. 如何理解返回值
 

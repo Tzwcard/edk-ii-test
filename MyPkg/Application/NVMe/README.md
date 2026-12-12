@@ -120,7 +120,7 @@ if (Status != EFI_SUCCESS) {
   使用控制器级命令（NSID=0），遵守 `Mode->IoAlign`，检查 EFI 状态、NVMe CQ 和传输长度，
   使用完成后清零对齐中转缓冲区。仅可在 `ExitBootServices()` 前调用，借用协议须保持有效。
   同一控制器的操作由调用者串行化，不可并发调用或与其他安全会话交错。
-- ATA 提供只读状态和显式 User 解锁；暂不提供设置/禁用密码、Freeze、擦除等操作。
+- ATA 提供只读状态、显式 User 解锁及 Freeze Lock；不提供设置/禁用密码或擦除操作。
   复用 `AtaPassUtil` PoC 的 SAT EF 封包定义，但当前 EFI 下 `Frozen=0` 的实盘解锁仍未验证。
   不尝试解除 Frozen，也不在 SSC 失败后自动改走 ATA，或从 ATA User 回退 Master。
 - 不派生/保存 PIN，不操作 TPM、PCR、NVRAM 或 LUKS；这些仍由上层负责。
@@ -197,6 +197,11 @@ if (Status != EFI_SUCCESS) {
 - 发送成功后重新查询，必须仍支持/启用且 `Locked=0` 才返回成功。
   发送或验证失败不代表没有状态变化；不回滚、不自动重试。
 
+`FreezeAtaSecurity()` 发送协议 `0xEF`、Specific=`0x0005` 的无载荷 Freeze Lock，
+并读回确认 `Frozen=1`。要求设备未锁定；已冻结时直接成功，不重发。
+`UnlockAtaUser()` 只负责解锁和读回；Unlocker 在该调用成功后显式调用 Freeze。
+Freeze 不使用密码，也不提供解除冻结接口，恢复条件由设备和平台规定。
+
 ### 上层顺序
 
 ```text
@@ -210,7 +215,7 @@ if (Status != EFI_SUCCESS) {
 
 不把“未锁定”单独解释为 warm reboot，也不自动登录未知盘来探测重启原因。
 是否跳过解锁由上层决定，跳过也不能绕过 PCR 阶段关闭。
-完整 PCR/LUKS 约定见 [Application 总览](../README.md#pcr15-阶段与-luks2-策略讨论草稿)。
+完整 PCR/LUKS 约定见 [Application 总览](../README.md#pcr15-阶段与-luks2-策略)。
 
 ### 构建与验证
 

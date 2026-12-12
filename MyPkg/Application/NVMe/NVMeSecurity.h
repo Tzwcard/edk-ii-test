@@ -70,6 +70,9 @@ public:
     // 密码必须为完整的 32 字节原始数据，不补齐、不转换、不回退到 Master。
     // Frozen/CountExpired 时拒绝操作，不解除冻结、不自动重试。
     EFI_STATUS UnlockAtaUser(IN CONST UINT8 *Password, IN UINT32 PasswordSize);
+    // EF 操作 5：Freeze Lock，无密码、无载荷；仅在未锁定时发送一次。
+    // 已冻结时直接成功；否则发送后读回确认 Frozen=TRUE，不重试。
+    EFI_STATUS FreezeAtaSecurity();
     // 先通过协议 0x00 确认支持 0x01，再读取 Level 0 Discovery。
     // 未宣告 0x01 时返回 EFI_UNSUPPORTED，不发送 Discovery；失败时输出清零。
     // 按 Opal2 > Opal1 > Pyrite2 > Pyrite1 选择能力，不进行认证身份回退。
