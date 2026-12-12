@@ -1,0 +1,24 @@
+[Defines]
+  INF_VERSION = 0x0001001B
+  BASE_NAME = UefiNvramLink
+  FILE_GUID = 41D3EFA6-8642-4C34-8126-7E13BDD6825A
+  MODULE_TYPE = UEFI_APPLICATION
+  VERSION_STRING = 1.0
+  ENTRY_POINT = UefiMain
+
+[Sources]
+  Link.cpp
+  ../../MyPkg/Application/NVRAM/NVRAMCommand.cpp
+  ../../MyPkg/Application/NVRAM/UEFINvram.cpp
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[BuildOptions]
+  GCC:*_*_X64_CXX_FLAGS = -std=c++17 -ffreestanding -fno-exceptions -fno-rtti
+
+[LibraryClasses]
+  UefiApplicationEntryPoint
+  BaseMemoryLib
+  MemoryAllocationLib
+  UefiRuntimeServicesTableLib

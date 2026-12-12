@@ -1,0 +1,31 @@
+[Defines]
+  INF_VERSION = 0x0001001B
+  BASE_NAME = NvmeTcgSscLink
+  FILE_GUID = F871353D-B13C-4FB7-A12C-54E4CC287C7B
+  MODULE_TYPE = UEFI_APPLICATION
+  VERSION_STRING = 1.0
+  ENTRY_POINT = UefiMain
+
+[Sources]
+  Link.cpp
+  ../../MyPkg/Application/Util/ValueAccess.cpp
+  ../../MyPkg/Application/NVMe/NVMeCommand.cpp
+  ../../MyPkg/Application/NVMe/NVMeSecurity.cpp
+  ../../MyPkg/Application/NVMe/TCGSecurity.cpp
+
+[Packages]
+  MdePkg/MdePkg.dec
+  SecurityPkg/SecurityPkg.dec
+
+[BuildOptions]
+  GCC:*_*_X64_CXX_FLAGS = -std=c++17 -ffreestanding -fno-exceptions -fno-rtti
+
+[LibraryClasses]
+  UefiApplicationEntryPoint
+  BaseLib
+  BaseMemoryLib
+  MemoryAllocationLib
+  DebugLib
+  UefiBootServicesTableLib
+  TcgStorageOpalLib
+  TcgStorageCoreLib

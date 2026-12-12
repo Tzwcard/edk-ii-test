@@ -1,0 +1,25 @@
+[Defines]
+  INF_VERSION = 0x0001001B
+  BASE_NAME = TpmSecurityLink
+  FILE_GUID = 27322BA8-A9B7-4C49-AEEC-1E9F5186EA0A
+  MODULE_TYPE = UEFI_APPLICATION
+  VERSION_STRING = 1.0
+  ENTRY_POINT = UefiMain
+
+[Sources]
+  Link.cpp
+  ../../MyPkg/Application/Util/ValueAccess.cpp
+  ../../MyPkg/Application/TPM/TPMCommand.cpp
+  ../../MyPkg/Application/TPM/TPMSecurity.cpp
+  ../../MyPkg/Application/TPM/TPMBlob.cpp
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[BuildOptions]
+  GCC:*_*_X64_CXX_FLAGS = -std=c++17 -ffreestanding -fno-exceptions -fno-rtti
+
+[LibraryClasses]
+  UefiApplicationEntryPoint
+  BaseMemoryLib
+  UefiBootServicesTableLib
