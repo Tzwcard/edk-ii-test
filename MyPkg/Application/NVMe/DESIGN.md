@@ -23,9 +23,9 @@
 
 - 调用者提供已经选定的控制器 PassThru；库不枚举、不自动选第一块盘。
 - `EFI_STORAGE_SECURITY_COMMAND_PROTOCOL`（SSCP）在此是程序内提供的适配接口，
-  不要求固件另外安装原生 SSCP。它不是另一条物理链路。
+  底层调用 NVMe PassThru。
 - `TCGSecurity` 本身只要求 SSCP；若独立用于原生 SSCP，MediaId/IoAlign 应来自匹配的设备。
-  通过 `NVMeCommand` 适配时，MediaId 固定为 0，不等于磁盘分区号或 BlockIo MediaId。
+  通过 `NVMeCommand` 适配时，MediaId 固定为 0。
 - 全部限于 `ExitBootServices()` 前，同一控制器须串行操作。
   `NVMeSecurity` 借用 `NVMeCommand`，后者借用控制器协议，生命周期必须覆盖调用。
 - 两层构造函数、析构函数不自动解锁。应用负责目标盘确认、PIN 派生、PCR/NVRAM 流程。
@@ -39,10 +39,10 @@
 | 操作 | NVMe Admin opcode | 数据方向 | 当前用途 |
 | --- | --- | --- | --- |
 | Identify | `0x06` | 控制器 → 主机 | Identify Controller |
-| Security Send | `0x81` | 主机 → 控制器 | TCG 方法包、ATA EF Unlock |
+| Security Send | `0x81` | 主机 → 控制器 | TCG 方法包、ATA EF Unlock/Freeze |
 | Security Receive | `0x82` | 控制器 → 主机 | 协议列表、Discovery、状态及方法响应 |
 
-其余 opcode 返回 `EFI_UNSUPPORTED`，不发送。该函数不是任意 NVMe 管理命令接口。
+其余 opcode 返回 `EFI_UNSUPPORTED`。
 
 ```text
 EFI_NVM_EXPRESS_COMMAND:
@@ -63,7 +63,7 @@ EFI_NVM_EXPRESS_PASS_THRU_COMMAND_PACKET:
 Controller->PassThru(Controller, NamespaceId=0, &Packet, Event=NULL)
 ```
 
-Event=NULL 表示同步调用。Flags 是 EDK PassThru 的字段有效性标记，不是 TCG 方法参数。
+Event=NULL 表示同步调用。Flags 是 EDK PassThru 的字段有效性标记。
 中转区按页分配，对齐为 `max(Mode->IoAlign, EFI_PAGE_SIZE)`；
 IoAlign 为 0/1 可接受，大于 1 时必须是 2 的幂。
 
@@ -72,14 +72,14 @@ IoAlign 为 0/1 可接受，大于 1 时必须是 2 的幂。
 - Send 先复制输入；Receive/Identify 成功后才从中转区复制结果。
 - 同时检查 PassThru 的 EFI_STATUS 和 NVMe Completion Queue 的 SCT/SC。
   EFI_SUCCESS 但 SCT/SC 非零仍返回 `EFI_DEVICE_ERROR`。
-- 检查驱动回报长度：零、超过请求容量，或 Send 成功却少发，都返回 `EFI_COMPROMISED_DATA`。
+- 检查驱动回报长度：非空命令回报零、超过请求容量，或 Send 成功却少发，都返回 `EFI_COMPROMISED_DATA`。
   普通接收允许短响应，具体格式由上层再检查。
 - 中转页用完清零释放；调用者自己的输入不被清零，原始 Command 的输出也不保证失败时清零。
 - 原始 SCT/SC 没有单独对外返回的 getter，目前折叠为 EFI_STATUS，不能凭它重建具体 NVMe 错误码。
 
-`GetSecurityCommandProtocol()` 返回对象内部 SSCP facade 的借用指针，不执行协议查找，
-也不代表已经验证控制器可用。`GetIoAlign()` 返回 Mode->IoAlign；控制器或 Mode 为 NULL 时回退到 1，
-这同样不是“控制器有效”的证明，真正提交时仍由 `_ValidateController()` 拒绝无效配置。
+`GetSecurityCommandProtocol()` 返回对象内部 SSCP 的借用指针。
+`GetIoAlign()` 返回 Mode->IoAlign；控制器或 Mode 为 NULL 时返回 1。
+提交命令前由 `_ValidateController()` 检查控制器和对齐配置。
 
 ### Send / Receive 与字节序
 
@@ -91,7 +91,7 @@ CDW11 = 传输字节数
 Flags = CDW10_VALID | CDW11_VALID
 ```
 
-CDW10 的低 8 位保持 0。这里 CDW11 是字节数，不是“512 字节块数”。
+CDW10 的低 8 位保持 0，CDW11 的单位为字节。
 
 | 请求 | Protocol | Specific | CDW10 示例 |
 | --- | --- | --- | --- |
@@ -115,7 +115,6 @@ SSCP 的 Specific 按接口约定传递字节序值；EDK Opal 库及 TCGSecurit
 - SSCP 回调保留调用者传来的 Timeout，不擅自改成默认值。
 - **当前依赖的 EDK Opal 库**把 `TRUSTED_COMMAND_TIMEOUT_NS=5,000,000,000` 原样传给 SSCP。
   按 SSCP/本适配的 100 ns 单位，这相当于每次 I/O 500 秒，虽然上游注释写的是 5 秒。
-  因而不能把整个 TCG 会话路径宣称为“总共最多 5 秒”；本文记录现状，不修改上游超时策略。
 - 自定义 `_Exchange()` 最多接收 500 次，待处理时 `Stall(10000)`（10 ms）。
   EDK 自己的 Trusted Receive 另有接收轮询。次数和延迟不是包含所有 I/O 阻塞时间的全局 deadline。
 - 轮询是重新接收正在处理的响应，不是重发 Set，也不是重试 PIN。
@@ -166,7 +165,7 @@ ReadSecurityProtocols
   → ParseDiscovery
 ```
 
-这是无认证查询，不是 Locking SP 会话，不消耗 User1 PIN 尝试。
+此查询无需认证。
 帧头 `TCG_LEVEL0_DISCOVERY_HEADER` 为 48 字节；开头 BE32 长度不含自己的 4 字节长度字段。
 每个特征头是 `BE16 FeatureCode, Version/Reserved, UINT8 Length`，Length 不含 4 字节特征头。
 
@@ -179,7 +178,7 @@ ReadSecurityProtocols
 | `0x0200` / `0x0203` | Opal 1 / Opal 2；BaseComId 和 ComID 数量 |
 | `0x0302` / `0x0303` | Pyrite 1 / Pyrite 2；BaseComId 和 ComID 数量 |
 
-`Seen`/`NVME_TCG_DISCOVERY_SEEN_*` 是本地去重位图，不是线上特征中的位。
+`Seen`/`NVME_TCG_DISCOVERY_SEEN_*` 用于特征描述符去重。
 重复已知特征、短头、越界描述符、零 ComID/数量或 ComID 范围溢出返回 `EFI_COMPROMISED_DATA`。
 声明响应超过本接口 4096 容量返回 `EFI_BUFFER_TOO_SMALL`；没有 TPer/Locking、
 不支持同步/锁定或没有可用 SSC 返回 `EFI_UNSUPPORTED`。格式正确的未知特征跳过。
@@ -235,7 +234,7 @@ ComPacket（ComID/Extension）
         → ENDOFDATA、方法结束结构
 ```
 
-主要 UID（以下按线上字节顺序表示，不是本机 UINT64 的内存打印）：
+主要 UID，按线上字节顺序表示：
 
 | 对象/方法 | UID |
 | --- | --- |
@@ -313,8 +312,8 @@ Discovery：要求支持 MBR Shadowing
 上游库也可能在会话响应解析失败时执行自己的清理。
 
 TCGSecurity 的 SSCP 包装与 NVMeCommand 都有对齐中转页，因此当前链路可能有两次中转分配；
-这是当前实现，不代表只有一次拷贝。中转页使用后清零，TCGSecurity 析构清理会话结构。
-调用者 PIN/ATA 密码仍由调用者清理，也不应把这些清零点解读成上游库所有栈副本均已擦除。
+中转页使用后清零，TCGSecurity 析构清理会话结构。
+调用者负责清理 PIN/ATA 密码；上游库栈副本的清理取决于其实现。
 
 ## 6. ATA Device Server Password Security Protocol（0xEF）
 

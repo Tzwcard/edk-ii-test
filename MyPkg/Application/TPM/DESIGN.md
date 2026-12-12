@@ -28,7 +28,7 @@ MeasureAndExtend   → TPMCommand → GetCapability + HashLogExtendEvent
 高层私有继承命令层，只复用实现，不对外暴露任意命令拼装器。
 对象约有两块 4096 字节通信缓冲区，不使用 new/delete、虚函数、异常或 STL。
 同一对象只可顺序调用，退出启动服务前使用；构造只清零内存，析构不发送命令。
-本库不定位 TCG2、不操作变量/磁盘，也不改变 TPM owner auth 或持久配置。
+`EFI_TCG2_PROTOCOL` 由调用者提供。
 
 ## 2. 命令层的约定
 
@@ -36,7 +36,7 @@ MeasureAndExtend   → TPMCommand → GetCapability + HashLogExtendEvent
 
 原始命令操作先调用 GetCapability，要求 TPM 存在、命令和响应容量各至少 512，
 本地上限各 4096；PCR 策略/操作还要求 active banks 包含 SHA256。
-PCR 具体分配/权限仍由 TPM 验证，能力标志不是所有目标 PCR 都可操作的保证。
+具体 PCR 的分配及操作权限由 TPM 验证。
 
 线上整数为 Big Endian：
 
@@ -56,7 +56,7 @@ EFI 提交成功不表示 TPM_RC 成功。
 
 无授权响应参数紧跟头/返回句柄；有授权响应先有 parameterSize，再有参数和授权响应区。
 空密码授权响应要求空 nonce/HMAC；普通 SHA256 policy 响应要求 32 字节 nonce、空 HMAC。
-这不是支持任意 HMAC/加密会话的通用解析器。
+解析器支持空密码授权和普通 SHA256 policy 会话。
 
 ### 重试和清零
 
@@ -69,7 +69,7 @@ EFI 提交成功不表示 TPM_RC 成功。
   输入秘密/成功输出归调用者，不会自动替调用者擦除。
 - Raw RC 初始化为 `MAX_UINT32`：表示还没有可信的 TPM 响应码。
 
-## 3. PCR 选择不是 PCR0 布尔开关
+## 3. PCR 选择
 
 `TPM_SHA256_SELECTION.Sha256Mask` 是一个非空 24 位集合：
 
@@ -90,8 +90,8 @@ TPML_PCR_SELECTION.count = 1
   pcrSelect    = [mask低8位, mask中8位, mask高8位]
 ```
 
-集合中 PCR 的组合由 TPM 按规范顺序计算；不是把每个 PCR 分别建立一个 OR 策略，
-也不是其中一个满足即可解封。当前不支持 SHA1/SHA384 或多 bank 组合策略。
+集合中 PCR 的组合由 TPM 按规范顺序计算，解封要求全部选定 PCR 匹配。
+当前支持单个 SHA256 bank 的选择。
 
 ## 4. Seal / Unseal 的策略与对象
 
@@ -124,7 +124,7 @@ PolicyPCR(选择集合，pcrDigest为空 → TPM使用当前选定PCR组合)
    返回 Public/Private blobs；Create 不保留已加载子句柄。
 8. FlushContext 父对象；任一步或清理失败，输出 blob 清零。
 
-Create 的 creationPCR 为空：它是创建证据参数，不是释放策略。
+Create 的 creationPCR 为空；释放策略由子对象的 authPolicy 指定。
 真正的 PCR 约束在 child authPolicy 中。
 
 ### Unseal 流程
@@ -175,7 +175,7 @@ TPML_DIGEST pcrValues
 
 当前要求 selectionOut 为请求的单个 SHA256 PCR、3字节 bitmap；
 digest count=1、digest长度=32、无尾部额外参数。
-Digest 输出为裸32字节，UpdateCounter 为可选的 TPM PCR 更新计数，不是 reboot 次数。
+Digest 输出为 32 字节摘要，UpdateCounter 为可选的 TPM PCR 更新计数。
 失败输出 Digest 清零、计数清零。该接口不会改变 PCR。
 
 ### ExtendPcr：输入已计算的 digest
@@ -231,7 +231,7 @@ PCR7 在 Linux 解锁时的状态也未必等于固件早期状态，工厂配�
 
 ## 7. v1 记录格式（TPMSEAL1）
 
-这是应用持久化格式（整数 Little Endian），**不是 TPM 线上 Big Endian 报文**：
+持久化格式的整数使用 Little Endian：
 
 | offset | 长度 | 内容 |
 | --- | --- | --- |
@@ -248,9 +248,8 @@ PCR7 在 Linux 解锁时的状态也未必等于固件早期状态，工厂配�
 Decode 检查长度前缀、算法/模板、authPolicy长度、选择mask及精确总长；
 成功返回结构体，失败清空输出，不保留部分对象。
 
-这是本接口的首版，不沿用 PoC 的版本历史。
 Encode 只生成此 v1，Decode 只接受此 magic/version 和 policy-only 模板；
-其他版本或 magic 一律拒绝，没有兼容、导入、索引转换或口令模式分支。
+其他版本或 magic 一律拒绝。
 
 这里没有外加记录加密/签名或防替换机制；TPM保护Private及对象策略不等于记录来源认证。
 调用者仍需验证预期PCR选择、版本及应用记录来源，不盲信可读NVRAM中的元数据。

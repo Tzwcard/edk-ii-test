@@ -29,17 +29,16 @@
   `Single()` 收到越界索引会生成无效空选择，Seal/Unseal 在 TPM I/O 前拒绝。
 - Seal/Unseal 不自动 Extend、Reset、修改 bank、重封或尝试对象口令。
   子对象是 policy-only，策略为 `PolicyPCR(选择的当前状态) + PolicyCommandCode(Unseal)`。
-- 原始 ExtendPcr 每次只扩展一个指定 PCR 的 SHA256 bank，不限制它一定来自某个 blob；
-  与 Seal 选择分开传参是有意设计，避免把“策略选择集合”混同“这次要修改的 PCR”。
+- ExtendPcr 每次扩展一个指定 PCR 的 SHA256 bank，PCR 索引独立传入。
 - 父对象使用确定的 owner 存储主密钥模板，owner/parent auth 要求为空。
-  不修改 owner auth，不建立持久句柄，不操作 TPM NV Index、磁盘或 UEFI 变量。
-- 输入秘密为 1–128 字节，不是 C 字符串；不输出秘密日志。调用者拥有秘密和持久化缓冲区。
+  操作结束时释放临时对象和会话。
+- 输入秘密为 1–128 字节二进制数据，不输出秘密日志。调用者拥有秘密和持久化缓冲区。
   明文参数通过标准 SubmitCommand 发送，当前会话未做参数加密，不能承诺抵御 TPM 总线嗅探。
 - 顺序调用、退出启动服务前使用。构造/析构不访问 TPM；清理临时句柄发生在具体操作内部。
 
 ## 用法
 
-以下是独立调用片段，不会自动执行。`Tcg2` 由调用者定位并保证有效；
+`Tcg2` 由调用者定位并保证有效；
 所有输入/输出缓冲区须保持有效且不要相互重叠。
 
 ### 在 B 状态 Seal
@@ -65,10 +64,9 @@ UINT8 Record[TPM_SEALED_RECORD_MAX];
 UINTN RecordSize = sizeof(Record);
 Status = TPMBlob::Encode(&Blob, Record, &RecordSize);
 // 成功后由应用把 Record 的有效 RecordSize 字节写入 UEFI NVRAM。
-// Encode/Seal 均不会自动写变量或磁盘。
 ```
 
-Seal 绑定调用时的当前 PCR，不是预测的未来 C 状态。工厂自检 Unseal 在同一 B 完成，
+Seal 绑定调用时的当前 PCR。工厂自检 Unseal 在同一 B 完成，
 不能为了自检再推进一次 A→B。正式启动应从相同固件初始 A、相同 digest/顺序到达 B。
 
 ### Decode 与 Unseal
@@ -106,8 +104,7 @@ UINT32 UpdateCounter = 0;
 EFI_STATUS Status = Tpm.ReadPcr(Tcg2, 15, Digest, &TpmRc, &UpdateCounter);
 ```
 
-Digest 是 SHA256 bank 中该 PCR 的当前 32 字节值，UpdateCounter 是 TPM 的 PCR 更新计数，
-不是本次启动计数或 warm reboot 证明。ReadPcr 本身不改变 PCR。
+Digest 是 SHA256 bank 中该 PCR 的当前 32 字节值，UpdateCounter 是 TPM 的 PCR 更新计数。
 
 ### 已有 digest：直接 Extend
 

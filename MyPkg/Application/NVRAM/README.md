@@ -1,7 +1,6 @@
 # UEFI NVRAM
 
-本模块只负责 UEFI 变量的显式二进制读、写、删除。不操作 NVMe，不解析 TPM blob，
-不决定 Secure Boot/PCR 策略，也不定义应用记录格式。
+本模块提供按 Name/GUID 读写和删除 UEFI 二进制变量的接口。
 
 **文档导航：** 本文说明用法与约束；[DESIGN.md](./DESIGN.md) 说明调用链、服务参数、
 各操作内部流程、状态码和失败后的处理边界。
@@ -16,8 +15,7 @@
 
 ## 使用
 
-以下示例是调用片段，不会由构建或测试自动执行。`Name`、`VendorGuid`、记录内容由应用明确提供，
-不要拿主板已有的系统变量试写。
+示例中的 `Name`、`VendorGuid` 和记录内容由应用提供。
 
 ### 初始化与读取
 
@@ -43,7 +41,7 @@ if (Status == EFI_SUCCESS) {
 
 - 内部持有 `NVRAMCommand`；变量名字符串和借用的运行时服务表须在对象使用期间有效，GUID 按值保存。
   可通过第四个构造参数传入 `EFI_RUNTIME_SERVICES *`，省略或传 `NULL` 时使用构造时的 `gRT`。
-- 构造/析构不读写变量，不枚举变量，不自动操作任何固定的主板变量。
+- 读写和删除由接口调用显式发起，构造/析构只管理对象状态。
 - 模块限定在 `ExitBootServices()` 前使用；即使属性包含 RT，也不承诺支持退出启动服务后的分配和调用。
 
 ### 创建、显式覆盖与读回验证
@@ -56,7 +54,7 @@ EFI_STATUS Status = Variable.Write(Record, RecordSize);
 // Status = Variable.Write(Record, RecordSize, TRUE);
 ```
 
-如需“写后读回比较”，可在应用中使用以下辅助函数；它不是库自动执行的步骤：
+写入后读回比较：
 
 ```cpp
 EFI_STATUS WriteAndVerify(
@@ -72,7 +70,7 @@ EFI_STATUS WriteAndVerify(
     UINT32 Attributes = 0;
     Status = Variable.Read(&ReadBack, &ReadBackSize, &Attributes);
     if (Status != EFI_SUCCESS) {
-        return Status; // 写已经成功，不代表旧值还在；不自动删除或回滚。
+        return Status; // 写入成功，读回失败。
     }
     BOOLEAN Match = Attributes == ExpectedAttributes &&
         ReadBackSize == RecordSize &&
@@ -83,8 +81,7 @@ EFI_STATUS WriteAndVerify(
 ```
 
 默认实例的 `ExpectedAttributes` 为 `EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS`。
-比较成功只证明这次读回一致，不是密码学完整性认证，也不是断电事务保证。
-此示例通过 `BaseMemoryLib` 的 `CompareMem()` 验证读回内容。
+此示例通过 `BaseMemoryLib` 的 `CompareMem()` 比较读回内容。
 
 ### 显式删除
 
@@ -122,7 +119,7 @@ EFI_STATUS Status = Variable.Delete();
 - 拒绝零长度、超限和不一致的成功长度；读取途中变量消失时返回 `EFI_NOT_FOUND`。
   失败/重试路径先清零已分配的缓冲区再释放，不向调用者返回部分数据。
 - Read 返回实际属性，不强制其与构造属性相同；便于上层检查异常记录。
-  读到数据不代表记录可信，完整性、版本、TPM blob 等仍由上层验证。
+  记录格式和内容由应用校验。
 
 ### Write
 
@@ -140,13 +137,11 @@ EFI_STATUS Status = Variable.Delete();
 - 不存在原样返回 `EFI_NOT_FOUND`；属性不符返回 `EFI_ACCESS_DENIED`。
   已有变量为空或超过读取上限时仍可覆盖或删除，属性匹配要求不变。
   元信息查询失败时停止操作，不视为变量不存在。
-- Secure Boot 关闭时是否删除应用变量由 Unlocker 决定。调用者必须检查删除返回值，
-  不能把未成功删除当作已经完成保护。
 
 ## 构建与验证
 
 - 四个源/头文件一起使用，依赖 `MdePkg`、`BaseMemoryLib`、`MemoryAllocationLib`、
-  `UefiRuntimeServicesTableLib`；不依赖 NVMe、SecurityPkg 或 TCG 库。
+  `UefiRuntimeServicesTableLib`。
 - C++17 freestanding；INF 模块内设置 `-std=c++17 -ffreestanding -fno-exceptions -fno-rtti`，
   不修改 DSC 全局 C++ 标志，不引入 STL、异常、RTTI 或 new/delete。
 - Ubuntu-24.04 WSL：
@@ -155,5 +150,4 @@ EFI_STATUS Status = Variable.Delete();
     同时执行 NVMe/TCG mock 回归测试。
   - `bash scripts/test-uefi-nvram-edk.sh`：独立的 X64 GCC DEBUG/RELEASE 编译、
     链接及 EFI 生成；测试入口不执行 GetVariable/SetVariable，生成的 EFI 不会运行。
-- 未读写实际主板 NVRAM，尚无目标固件持久化/容量/故障断电验证。
-  不加入正式启动流程，不改变统一构建、签名或 ISO 入口。
+- 目标固件的持久化、容量和掉电恢复行为待验证。
