@@ -3,11 +3,12 @@
 ## C++ 编译
 
 - Application 实现文件使用 `.cpp`，由 GCC 的 C++ 前端按 C++17 编译。
-- C++ 选项限定在 `Test/TestMain.inf` 的 `[BuildOptions]`，不放在 DSC 全局；
-  后续 Application 模块按需在自己的 INF 中设置，PoC 和依赖库不继承这些选项。
+- C++ 选项限定在各模块 INF 的 `[BuildOptions]`，不放在 DSC 全局；
+  PoC 和依赖库不继承这些选项。
 - EDK II 的 C 库头文件使用 `extern "C"`，UEFI 入口保留 C linkage 和 `EFIAPI`。
-- 仅迁移编译语言，不重写业务逻辑、不引入 STL/异常/RTTI 或 `new/delete` 运行时。
-- 现有统一构建、签名、ISO 入口不变；SealSecret/Unlocker 草稿仍不参与正式构建。
+- 不引入 STL/异常/RTTI 或 `new/delete` 运行时。
+- 现有统一构建、签名、ISO 入口不变；SealSecret/Unlocker 由独立测试 DSC 编译，
+  不参与量产固件构建或自动启动。流程与待配置项见 [BootSecurity](./BootSecurity/README.md)。
 
 ## 独立的 ProofOfConcept
 
@@ -18,23 +19,24 @@
 
 - 解锁密钥封入 `TPM` 的程序
 - 需要：
-    - `NVMe` 信息获取（[NVMe/InfoFetch.cpp](./NVMe/InfoFetch.cpp)） - [NVMeDisp](../ProofOfConcept/NVMeDisp/README.md)
-    - `NVMe - TCG OPAL` 协议通讯（[NVMe/TCGOpalSecurity.c](./NVMe/TCGOpalSecurity.c)） - [OpalTest](../ProofOfConcept/OpalTest/README.md)
+    - `NVMe` 信息获取（[NVMe/NVMeCommand.cpp](./NVMe/NVMeCommand.cpp)）
+    - TCG Opal/Pyrite 通讯（[NVMe/TCGSecurity.cpp](./NVMe/TCGSecurity.cpp)）
     - `ATA Device Server Password Security Protocol（0xEF）`，通过 NVMe Security Send/Receive 通讯（[NVMe/NVMeSecurity.h](./NVMe/NVMeSecurity.h)） - [AtaPassUtil](../ProofOfConcept/AtaPassUtil/README.md)
-    - `TPM` 信息封入（[TPM/Seal.c](./TPM/Seal.c)） - [TPMOps](../ProofOfConcept/TPMOps/README.md)
-    - `NVRAM` 数据读写（[NVRAM/ReadWrite.c](./NVRAM/ReadWrite.c)） - [UEFINVTest](../ProofOfConcept/UEFINVTest/README.md)
-    - `Key Delivery Function` 密钥生成算法，需要跟初始化端同等（[KDF/Generate.c](./KDF/Generate.c)）
+    - TPM 封存（[TPM/TPMSecurity.cpp](./TPM/TPMSecurity.cpp)）
+    - NVRAM 数据读写（[NVRAM/UEFINvram.cpp](./NVRAM/UEFINvram.cpp)）
+    - `GenSecretUser` 位于 [SealSecret.cpp](./SealSecret-DoNotShipToUEFI/SealSecret.cpp)，算法待接入
 
 
 ## Unlocker
 
 - 从 `TPM` 解封密钥实现磁盘解锁
 - 需要：
-    - `NVMe` 信息获取（[NVMe/InfoFetch.cpp](./NVMe/InfoFetch.cpp)） - [NVMeDisp](../ProofOfConcept/NVMeDisp/README.md)
-    - `NVMe - TCG OPAL` 协议通讯（[NVMe/TCGOpalSecurity.c](./NVMe/TCGOpalSecurity.c)） - [OpalTest](../ProofOfConcept/OpalTest/README.md)
+    - `NVMe` 信息获取（[NVMe/NVMeCommand.cpp](./NVMe/NVMeCommand.cpp)）
+    - TCG Opal/Pyrite 通讯（[NVMe/TCGSecurity.cpp](./NVMe/TCGSecurity.cpp)）
     - `ATA Device Server Password Security Protocol（0xEF）`，通过 NVMe Security Send/Receive 通讯（[NVMe/NVMeSecurity.h](./NVMe/NVMeSecurity.h)） - [AtaPassUtil](../ProofOfConcept/AtaPassUtil/README.md)
-    - `TPM` 信息解封（[TPM/Unseal.c](./TPM/Unseal.c)） - [TPMOps](../ProofOfConcept/TPMOps/README.md)
-    - `NVRAM` 数据读（[NVRAM/ReadWrite.c](./NVRAM/ReadWrite.c)） - [UEFINVTest](../ProofOfConcept/UEFINVTest/README.md)
+    - TPM 解封（[TPM/TPMSecurity.cpp](./TPM/TPMSecurity.cpp)）
+    - NVRAM 数据读取（[NVRAM/UEFINvram.cpp](./NVRAM/UEFINvram.cpp)）
+    - KDF 位于 [Unlocker.cpp](./Unlocker/Unlocker.cpp)，算法待接入
 
 ## Process
 
@@ -71,9 +73,9 @@
 
 ## 约定
 
-### PCR15 阶段与 LUKS2 策略（讨论草稿）
+### PCR15 阶段与 LUKS2 策略
 
-- 当前设计使用 SHA256 bank 的 PCR15 管理解封阶段，替代前述旧方案中的 PCR0。
+- 使用 SHA256 bank 的 PCR15 管理解封阶段。
 - 部署前提：Unlocker 必定先于 BootManager 执行且不能被绕过；目标系统的其他组件不使用 PCR15。
   已观察到目标系统启动后的 PCR15 为全零，但这不是所有 OS 或未来配置都保证空闲的承诺。
 - 主板厂商在 TPM 初始化完成后、SealSecret/Unlocker 执行前，向 PCR15 Extend 一次约定的固定 digest，得到状态 A。
@@ -107,37 +109,15 @@ PCR15 初始化
   Extend 失败时不能假定窗口已关闭；恢复或救援路径也不能直接带着 B 交出控制权。
 - 正常 `Startup(CLEAR)` 下 PCR15 从全零开始；warm reboot 和 S3 恢复路径须与厂商分别确认，
   不能对所有恢复路径都假定初始值为零。
-- 以上为设计约定，尚未实现或完成目标硬件验证；现有 PCR-only TPM 迁移模块只支持单个 SHA256 PCR，
-  不应将这里的 `PCR7 + PCR15` 多 PCR 策略视为已经实现。
+- SealSecret/Unlocker 的软件阶段流程已有独立构建和 mock 验证，待接入平台配置与密钥算法。
+  TPM 库支持显式单/多 PCR 选择；目标硬件时序及 Linux LUKS provisioning 尚未验证。
 
 ### NVRAM 数据结构
-```
-  {
-    MAGIC
-    VERSION
-
-    // 可能不存下面两个？
-    MODEL[]
-    SERIAL[]
-
-    // PCR VALUES，存0和7？
-    PCR[]
-
-    SIZE_PRI
-    SIZE_PUB
-    SIZE_X
-    SIZE_Y
-    ...
-
-    TPM_DATA (PRI+PUB+X+Y+...?)
-
-    SHA256 (ABOVE ALL)
-  }
-```
-- 信息需要进行混淆/加密使其他人就算能读取到也不能直接用
-    - 因为设计上保存使用`(NV | BS)`，因为设计是一个`UEFI Shell`运行的程序。但是`BS`的话其他`BootManager`拉起的`EFI`也能读到，所以加入简单混淆变成高熵数据
-    - 可以用比较轻量的例如简单的流式加解密算法
-    - 又或者使用 UEFI/TCG 提供的封装好的 cryptography 算法
+记录为 `NVMEKEY1` 头、`TPMSEAL1 v1` TPMBlob 及 SHA256 完整性摘要；
+精确布局见 [BootSecurity 记录格式](./BootSecurity/README.md#记录格式)。
+不保存原盘 Model/Serial，KDF 使用当前盘 Serial；原盘信息由工厂数据库保留用于 RMA。
+当前不实现额外混淆或加密。摘要用于检测损坏，不认证写入者；
+`NV | BS` 也不提供调用者身份隔离，解封能力由 TPM 策略约束。
 
 ### NVRAM PATH
 - `ApplicationInfo-bd29e016-764e-4a58-9d53-d64fe953edab`

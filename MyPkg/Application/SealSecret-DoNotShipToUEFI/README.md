@@ -7,6 +7,13 @@
 
 ## 执行逻辑
 
+实现入口为 `SealSecret.cpp`，业务流程在 `SealSecretFlow.cpp`；
+共用工具和配置见 [`BootSecurity`](../BootSecurity/README.md)。
+整个目录只用于工厂程序，不编译进 Unlocker 或量产固件。
+默认配置关闭，`GenSecretUser()` 为返回 `EFI_UNSUPPORTED` 的占位，须接入实际算法后才能使用。
+PCR15 阶段在设备/算法操作前进入 B，
+所有业务返回路径在交接前关闭到 C。
+
 1. 检查是否存在并只存在单个 NVMe 硬盘，不存在则退出
 2. 检查 NVMe 安全设置，如果不支持 SSC 或不支持 ATA Device Server Password Security Protocol（0xEF）则退出
 3. 获取型号以及序列号（Model 和 Serial），获取失败则退出
@@ -15,23 +22,23 @@
     - 在 ATA Security 下为 user 密码材料
     - 算法待定，但大概率是 SHA-256/SHA-256-HMAC
     - 该算法只存在于此 App 以及硬盘加密/锁定程序内
-5. 在厂商预先建立的 SHA256 PCR15=A 上 Extend 应用阶段 digest，得到 B；
-   将 `og_nvme_secret` 封入 TPM 2.0，使用 PCR15=B 策略，获取解封装材料，失败则退出
+5. 在流程开始时已建立的 SHA256 PCR15=B 上，将 `og_nvme_secret` 封入 TPM 2.0，
+    使用 PCR15 策略获取解封装材料，失败则退出
     - 无论是否失败，封入操作后马上清理内存内的密码
     - 封入后在同一 B 状态验证 Unseal 流程确定是否成功，不能为自检再次 Extend 应用阶段 digest
 6. 检查 UEFI 变量 (NV | BS) 是否存在，存在则移除，移除失败则退出
     - 此 App 只作用在工厂初始化阶段，所以该变量不需要管它是否为旧数据
     - 读写删除可参照 UEFINVTest
 7. 将数据写入到上述 UEFI 变量内，失败则退出
-    - 数据包含目标型号、序列号、TPM 解密材料块
-    - 换盘的话可能不保存该当硬盘的数据
-    - 保证完整性，例如使用哈希值验证
+    - 数据包含 TPMBlob 记录及 SHA256 完整性摘要，不保存 Model/Serial
+    - 换盘时 KDF 使用当前硬盘的 Serial，原始盘信息由工厂数据库保存
+    - 摘要用于检测损坏，不提供写入者身份认证
     - 写入后验证数据一致性
 8. 完成；交接前向 PCR15 Extend 与 Unlocker 相同的关闭 digest，推进到 C，清理秘密材料
 
-## PCR 阶段约定（讨论草稿）
+## PCR 阶段约定
 
-- 完整约定见 [Application 总览：PCR15 阶段与 LUKS2 策略](../README.md#pcr15-阶段与-luks2-策略讨论草稿)。
+- 完整约定见 [Application 总览：PCR15 阶段与 LUKS2 策略](../README.md#pcr15-阶段与-luks2-策略)。
 - 主板厂商在本程序之前向 SHA256 PCR15 Extend 一次固定 digest，建立 A；
   SealSecret 与量产 Unlocker 使用相同应用阶段 digest 和测量顺序，均在 B 进行 Seal/Unseal。
 - 工厂流程需要保证本程序启动前没有其他组件改变 PCR15，不能仅凭同一次启动内 Seal→Unseal 成功，
@@ -39,7 +46,7 @@
 - 主控材料当前绑定 PCR15=B；Linux 三个 LUKS2 分区的对象另行绑定 PCR7 + PCR15=C，
   不把这两种策略混为一谈。LUKS provisioning 要使用 Linux 实际解锁阶段的 PCR7 状态。
 - 失败后若要交出控制权，同样不能留下仍可解封的 B；Extend 失败不能视为已关闭窗口。
-- 本节只更新设计草稿，不代表代码已实现或已经实机验证。
+- 软件流程已有独立构建及 mock 验证；尚未完成目标固件和真实设备验证，未接入生产启动流程。
 
 ## Remarks
 - 上述只作为封存解密密钥到 TPM 内，密钥材料生成函数`GenSecret_User()`必须与加密/锁定时函数一致
