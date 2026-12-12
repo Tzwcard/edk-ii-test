@@ -63,18 +63,13 @@ Secure Boot 返回 0 时，仅删除该应用变量；查询失败不视为 Secu
 
 ### 记录格式
 
-```text
-offset  length  内容
-0       8       magic = NVMEKEY1
-8       4       version = 1，LE32
-12      4       TPMBlob 记录长度，LE32
-16      N       TPMBlob::Encode() 输出的 TPMSEAL1 v1
-16+N    32      SHA256(header || TPMBlob)
-```
+变量内容直接使用 `TPMBlob::Encode()` 的完整输出，通过 `TPMBlob::Decode()` 读取。
+字段布局见 [TPMBlob 记录格式](../TPM/DESIGN.md#7-v1-记录格式tpmseal1)。
 
 不保存 Model/Serial，也不以原始盘身份拒绝替换盘；KDF 使用当前盘的 Serial。
-记录要求精确总长、有效 SHA256、合法 TPMBlob 模板以及 PCR mask=BIT15。
-SHA256 只检测数据损坏，不认证写入者；TPM 对象的可用性由 TPM 校验。
+记录要求精确总长、合法 TPMBlob 模板以及 PCR mask=BIT15。
+TPM 校验 private 对象的完整性及其与 public、父对象的绑定；调用者显式检查 PCR 选择。
+这些检查不提供记录来源认证。
 当前记录以二进制明文保存，不实现混淆或额外加密。
 
 ## PCR 阶段与返回值
@@ -98,7 +93,8 @@ Secure Boot 关闭时还要求确认专属变量已删除。
   无 STL、异常、RTTI 或 new/delete。
 - `bash scripts/test-boot-security.sh`：ASan/UBSan 主机 mock，真实 SHA256、
   TPMBlob 编解码和 NVRAM 封装；TPM、NVMe 和固件服务为 mock。
-  覆盖 512 次外层记录变异、秘密清理、阶段失败和入口禁止交接分支。
+  覆盖 512 次 TPMBlob 记录变异、秘密清理、阶段失败和入口禁止交接分支；
+  格式有效的对象篡改交由 TPM 检查，测试中由 TPM mock 模拟拒绝。
 - `bash scripts/test-boot-security-edk.sh`：独立 DSC 的 X64 GCC DEBUG/RELEASE 编译链接，
   不执行生成的 EFI。
 - `python3 scripts/test-boot-security-boundary.py`：按各自 INF 单独编译，

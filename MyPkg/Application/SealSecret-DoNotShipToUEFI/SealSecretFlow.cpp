@@ -26,7 +26,7 @@ EFI_STATUS RunSealSecret(
     }
     UINT8 Secret[TPM_SECRET_MAX] = {}, Verified[TPM_SECRET_MAX] = {};
     UINT8 SecretDigest[DigestSize] = {}, VerifiedDigest[DigestSize] = {};
-    UINT8 Record[RecordMaximumSize] = {};
+    UINT8 Record[TPM_SEALED_RECORD_MAX] = {};
     TPM_SEALED_BLOB Blob = {};
     UINT8 *ReadBack = NULL;
     UINTN ReadBackSize = 0;
@@ -86,8 +86,8 @@ EFI_STATUS RunSealSecret(
         if (Operation != EFI_SUCCESS) {
             return Operation;
         }
-        UINTN RecordSize = 0;
-        Operation = EncodeRecord(&Blob, Record, &RecordSize);
+        UINTN RecordSize = sizeof(Record);
+        Operation = TPMBlob::Encode(&Blob, Record, &RecordSize);
         if (Operation != EFI_SUCCESS) {
             return Operation;
         }

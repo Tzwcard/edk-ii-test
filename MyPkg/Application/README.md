@@ -113,10 +113,10 @@ PCR15 初始化
   TPM 库支持显式单/多 PCR 选择；目标硬件时序及 Linux LUKS provisioning 尚未验证。
 
 ### NVRAM 数据结构
-记录为 `NVMEKEY1` 头、`TPMSEAL1 v1` TPMBlob 及 SHA256 完整性摘要；
-精确布局见 [BootSecurity 记录格式](./BootSecurity/README.md#记录格式)。
+变量直接保存 `TPMBlob::Encode()` 的输出，通过 `TPMBlob::Decode()` 读取；
+精确布局见 [TPMBlob 记录格式](./TPM/DESIGN.md#7-v1-记录格式tpmseal1)。
 不保存原盘 Model/Serial，KDF 使用当前盘 Serial；原盘信息由工厂数据库保留用于 RMA。
-当前不实现额外混淆或加密。摘要用于检测损坏，不认证写入者；
+当前不实现额外混淆或加密。TPM 对象完整性校验不等于记录来源认证；
 `NV | BS` 也不提供调用者身份隔离，解封能力由 TPM 策略约束。
 
 ### NVRAM PATH

@@ -14,6 +14,9 @@
 | `TPMSecurity.h/.cpp` | 基于当前 SHA256 PCR 状态的 Seal/Unseal、临时资源清理 |
 | `TPMBlob.h/.cpp` | `TPM_SEALED_BLOB`、格式常量、对象模板校验、记录 Encode/Decode；不访问 TPM |
 
+**TPMBlob 持久化格式：** [DESIGN.md 第 7 节：完整字段偏移、长度和校验规则](./DESIGN.md#7-v1-记录格式tpmseal1)。
+该格式由 `TPMBlob::Encode/Decode` 处理：40 字节头之后依次为 ParentName、Public、Private。
+
 高层通过私有实现继承复用命令层，不向外暴露通用原始命令构造器，无虚函数/堆分配。
 响应解析使用 `Util/ValueAccess` 的 `VALUE_READER`、`ReadBytes()`、
 `ReadBe16()` 和 `ReadBe32()` 管理读取边界与位置；TPM 层负责 TPM2B 和授权区格式检查。

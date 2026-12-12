@@ -28,6 +28,7 @@ static EFI_TCG2_PROTOCOL Tcg2 = {};
 static EFI_NVM_EXPRESS_PASS_THRU_PROTOCOL Controller = {};
 static BOOT_SECURITY_CONFIG Config;
 static UINT8 CurrentPcr[32], SealedPcr[32], StoredSecret[128];
+static TPM_SEALED_BLOB StoredBlob;
 static UINTN StoredSecretSize, Outstanding;
 static std::vector<UINT8> Variable;
 static BOOLEAN VariableExists, SecureBootEnabled, Locked, MbrPending, Frozen;
@@ -219,14 +220,24 @@ EFI_STATUS TPMSecurity::Seal(
     PutBe32(Blob->Public + 6, TPM_SEALED_OBJECT_ATTRIBUTES); PutBe16(Blob->Public + 10, 32);
     PutBe16(Blob->Public + 44, 0x10); PutBe16(Blob->Public + 46, 32);
     Blob->PrivateSize = 4; PutBe16(Blob->Private, 2);
-    assert(TPMBlob::IsValid(Blob)); return EFI_SUCCESS;
+    assert(TPMBlob::IsValid(Blob)); StoredBlob = *Blob; return EFI_SUCCESS;
 }
 EFI_STATUS TPMSecurity::Unseal(
-    EFI_TCG2_PROTOCOL *, CONST TPM_SEALED_BLOB *, TPM_SHA256_SELECTION Selection,
+    EFI_TCG2_PROTOCOL *, CONST TPM_SEALED_BLOB *Blob, TPM_SHA256_SELECTION Selection,
     UINT8 *Secret, UINTN *Size, UINT32 *Rc) {
     assert(Selection.Sha256Mask == BIT15); Unseals++; *Rc = 0;
     assert(memcmp(SealedPcr, CurrentPcr, 32) == 0);
     UnsealedBuffer = Secret; UnsealedCapacity = *Size;
+    // 模拟 TPM 拒绝被修改的对象；真实 TPM 完整性检查由私有 swtpm 测试覆盖。
+    if (Blob->Sha256PcrMask != StoredBlob.Sha256PcrMask ||
+        Blob->NameSize != StoredBlob.NameSize || Blob->PublicSize != StoredBlob.PublicSize ||
+        Blob->PrivateSize != StoredBlob.PrivateSize ||
+        memcmp(Blob->ParentName, StoredBlob.ParentName, StoredBlob.NameSize) != 0 ||
+        memcmp(Blob->Public, StoredBlob.Public, StoredBlob.PublicSize) != 0 ||
+        memcmp(Blob->Private, StoredBlob.Private, StoredBlob.PrivateSize) != 0) {
+        *Rc = 0x19F;
+        return EFI_SECURITY_VIOLATION;
+    }
     if (UnsealStatus != EFI_SUCCESS) {
         memset(Secret, 0x33, *Size); return UnsealStatus;
     }
@@ -308,6 +319,10 @@ int main() {
     assert(Generations == 1 && Seals == 1 && Unseals == 1 && Writes == 1);
     assert(SscUnlocks == 0 && AtaUnlocks == 0 && VariableExists);
     const std::vector<UINT8> ValidRecord = Variable;
+    UINT8 Encoded[TPM_SEALED_RECORD_MAX] = {};
+    UINTN EncodedSize = sizeof(Encoded);
+    assert(TPMBlob::Encode(&StoredBlob, Encoded, &EncodedSize) == EFI_SUCCESS);
+    assert(Variable.size() == EncodedSize && memcmp(Variable.data(), Encoded, EncodedSize) == 0);
     ResetBoot();
     assert(RunUnlocker(Config, Services, &Result) == EFI_SUCCESS);
     AssertClosed(Result);
@@ -358,10 +373,15 @@ int main() {
     ResetBoot(); Variable[20] ^= 1;
     assert(RunUnlocker(Config, Services, &Result) == EFI_COMPROMISED_DATA);
     AssertClosed(Result); assert(Unseals == 0); Variable = ValidRecord;
-    ResetBoot(); PutLe32(Variable.data() + 16 + 36, BIT7);
-    assert(Sha256HashAll(Variable.data(), Variable.size() - 32, Variable.data() + Variable.size() - 32));
+    ResetBoot(); PutLe32(Variable.data() + 36, BIT7);
     assert(RunUnlocker(Config, Services, &Result) == EFI_SECURITY_VIOLATION);
     AssertClosed(Result); assert(Unseals == 0); Variable = ValidRecord;
+    ResetBoot(); Variable.back() ^= 1;
+    TPM_SEALED_BLOB TamperedBlob = {};
+    assert(TPMBlob::Decode(Variable.data(), Variable.size(), &TamperedBlob) == EFI_SUCCESS);
+    assert(RunUnlocker(Config, Services, &Result) == EFI_SECURITY_VIOLATION);
+    AssertClosed(Result); assert(Unseals == 1 && Kdfs == 0 && SscUnlocks == 0);
+    Variable = ValidRecord;
     ResetBoot(); UnsealStatus = EFI_SECURITY_VIOLATION;
     assert(RunUnlocker(Config, Services, &Result) == EFI_SECURITY_VIOLATION);
     AssertClosed(Result); assert(Kdfs == 0 && SscUnlocks == 0);
@@ -430,14 +450,14 @@ int main() {
     for (unsigned Mutation = 0; Mutation < 512; Mutation++) {
         Variable = ValidRecord; VariableExists = TRUE; ResetBoot();
         Variable[Mutation % Variable.size()] ^= (UINT8)(1U << (Mutation % 8));
-        assert(RunUnlocker(Config, Services, &Result) == EFI_COMPROMISED_DATA);
+        assert(EFI_ERROR(RunUnlocker(Config, Services, &Result)));
         AssertClosed(Result);
-        assert(Unseals == 0 && Kdfs == 0 && SscUnlocks == 0);
+        assert(Unseals <= 1 && Kdfs == 0 && SscUnlocks == 0);
     }
-    puts("PASS: Seal/self-Unseal/write/read-back; SSC and ATA unlock paths; SHA256 record validation.");
+    puts("PASS: Seal/self-Unseal/write/read-back; SSC and ATA unlock paths; direct TPMBlob storage.");
     puts("PASS: missing variable, SecureBoot-off deletion/failure, multiple controllers/namespaces, no fallback.");
     puts("PASS: algorithm placeholders, auth/storage failures, already-unlocked skip; all known-B paths close.");
     puts("PASS: one-shot Extend, timeout/unknown PCR fail closed; allocation cleanup under ASan/UBSan.");
-    puts("PASS: 512 outer-record mutations stop before Unseal; secrets wiped before closing PCR15.");
+    puts("PASS: 512 TPMBlob mutations rejected by format/PCR checks or TPM mock; secrets wiped before closing PCR15.");
     return 0;
 }

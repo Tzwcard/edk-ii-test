@@ -3,7 +3,6 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 #include "Internal.h"
-#include "../Util/ValueAccess.h"
 extern "C" {
 #include <Guid/GlobalVariable.h>
 #include <Library/MemoryAllocationLib.h>
@@ -172,47 +171,6 @@ EFI_STATUS InspectDrive(
         }
     }
     return EFI_SUCCESS;
-}
-
-EFI_STATUS EncodeRecord(CONST TPM_SEALED_BLOB *Blob, UINT8 *Record, UINTN *Size) {
-    UINTN PayloadSize = TPM_SEALED_RECORD_MAX;
-    EFI_STATUS Status = TPMBlob::Encode(Blob, Record + RecordHeaderSize, &PayloadSize);
-    if (Status != EFI_SUCCESS) {
-        return Status;
-    }
-    CopyMem(Record, "NVMEKEY1", 8);
-    PutLe32(Record + 8, 1);
-    PutLe32(Record + 12, (UINT32)PayloadSize);
-    UINTN ContentSize = RecordHeaderSize + PayloadSize;
-    if (!Sha256HashAll(Record, ContentSize, Record + ContentSize)) {
-        return EFI_DEVICE_ERROR;
-    }
-    *Size = ContentSize + DigestSize;
-    return EFI_SUCCESS;
-}
-
-EFI_STATUS DecodeRecord(CONST UINT8 *Record, UINTN Size, TPM_SEALED_BLOB *Blob) {
-    ZeroMem(Blob, sizeof(*Blob));
-    if (Size < RecordHeaderSize + DigestSize || Size > RecordMaximumSize
-        || CompareMem(Record, "NVMEKEY1", 8) != 0 || GetLe32(Record + 8) != 1
-        || GetLe32(Record + 12) != Size - RecordHeaderSize - DigestSize) {
-        return EFI_COMPROMISED_DATA;
-    }
-    UINT8 Digest[DigestSize] = {};
-    if (!Sha256HashAll(Record, Size - DigestSize, Digest)) {
-        return EFI_DEVICE_ERROR;
-    }
-    // 完整性摘要用于发现损坏，不提供攻击者身份认证。
-    if (CompareMem(Digest, Record + Size - DigestSize, DigestSize) != 0) {
-        return EFI_COMPROMISED_DATA;
-    }
-    EFI_STATUS Status =
-        TPMBlob::Decode(Record + RecordHeaderSize, Size - RecordHeaderSize - DigestSize, Blob);
-    if (Status == EFI_SUCCESS && Blob->Sha256PcrMask != BIT15) {
-        ZeroMem(Blob, sizeof(*Blob));
-        return EFI_SECURITY_VIOLATION;
-    }
-    return Status;
 }
 
 EFI_STATUS CheckSecureBoot(EFI_RUNTIME_SERVICES *Runtime, BOOLEAN *Enabled) {

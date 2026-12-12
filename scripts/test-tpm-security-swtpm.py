@@ -107,6 +107,18 @@ with tempfile.TemporaryDirectory(prefix="tpm-security-", dir="/dev/shm") as dire
                 record = seal(mask)
                 unseal(mask, record)
                 unseal(mask, record, 4, ERROR | 5)
+                # 保持记录格式有效，仅修改 public/private 的内容，交由真实 TPM2_Load 校验。
+                name_size, public_size, private_size = struct.unpack_from("<III", record, 24)
+                public_start = 40 + name_size
+                private_start = public_start + public_size
+                assert private_start + private_size == len(record)
+                for position in (private_start - 1, len(record) - 1):
+                    corrupted = bytearray(record)
+                    corrupted[position] ^= 1
+                    before_unseals = lib.HostUnseals()
+                    unseal(mask, bytes(corrupted), expected_status=ERROR | 7)
+                    assert rc.value not in (0, 0xFFFFFFFF)
+                    assert lib.HostUnseals() == before_unseals
                 calls = lib.HostCalls()
                 unseal(1 << ((index + 1) % 24), record, expected_status=ERROR | 2)
                 assert lib.HostCalls() == calls
@@ -122,6 +134,7 @@ with tempfile.TemporaryDirectory(prefix="tpm-security-", dir="/dev/shm") as dire
                 unseal(mask, record, expected_status=ERROR | 26)
                 assert (lib.HostCreates(), lib.HostUnseals()) == (creates, unseals)
                 print(f"PASS: SHA256 PCR{index} A->B Seal/Unseal ->C rejection, exact Extend hash, v1-only records.")
+            print("PASS: modified public/private payloads rejected by TPM2_Load without an outer checksum.")
             mask = (1 << 7) | (1 << 15)
             record = seal(mask)
             unseal(mask, record)

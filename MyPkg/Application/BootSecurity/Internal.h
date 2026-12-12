@@ -14,8 +14,6 @@ extern "C" {
 namespace BootSecurityInternal {
 constexpr UINT32 PhasePcr = 15;
 constexpr UINTN DigestSize = TPM_SHA256_DIGEST_SIZE;
-constexpr UINTN RecordHeaderSize = 16;
-constexpr UINTN RecordMaximumSize = RecordHeaderSize + TPM_SEALED_RECORD_MAX + DigestSize;
 constexpr UINT32 VariableAttributes = EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS;
 
 class PhaseWindow {
@@ -50,8 +48,6 @@ EFI_STATUS InspectDrive(
     BOOT_DISK_SECURITY Protocol,
     BOOLEAN ForUnlock,
     DriveState *State);
-EFI_STATUS EncodeRecord(CONST TPM_SEALED_BLOB *Blob, UINT8 *Record, UINTN *Size);
-EFI_STATUS DecodeRecord(CONST UINT8 *Record, UINTN Size, TPM_SEALED_BLOB *Blob);
 EFI_STATUS CheckSecureBoot(EFI_RUNTIME_SERVICES *Runtime, BOOLEAN *Enabled);
 EFI_STATUS Finish(PhaseWindow &Phase, EFI_STATUS Status, BOOT_SECURITY_RESULT *Result);
 EFI_STATUS Prepare(

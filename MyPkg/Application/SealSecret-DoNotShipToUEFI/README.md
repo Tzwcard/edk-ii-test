@@ -30,9 +30,9 @@ PCR15 阶段在设备/算法操作前进入 B，
     - 此 App 只作用在工厂初始化阶段，所以该变量不需要管它是否为旧数据
     - 读写删除可参照 UEFINVTest
 7. 将数据写入到上述 UEFI 变量内，失败则退出
-    - 数据包含 TPMBlob 记录及 SHA256 完整性摘要，不保存 Model/Serial
+    - 数据直接使用 TPMBlob 编码，不保存 Model/Serial
     - 换盘时 KDF 使用当前硬盘的 Serial，原始盘信息由工厂数据库保存
-    - 摘要用于检测损坏，不提供写入者身份认证
+    - TPM 校验对象完整性及 public/private 绑定，不提供记录写入者身份认证
     - 写入后验证数据一致性
 8. 完成；交接前向 PCR15 Extend 与 Unlocker 相同的关闭 digest，推进到 C，清理秘密材料
 

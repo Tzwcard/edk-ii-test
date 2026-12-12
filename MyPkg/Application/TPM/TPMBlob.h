@@ -1,5 +1,6 @@
 /** @file
   PCR 策略封存对象的内存结构、校验及 TPMSEAL1 v1 记录编解码。
+  持久化字段偏移、长度和校验规则见本目录 DESIGN.md 第 7 节。
   不访问 TPM，不分配内存。
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/

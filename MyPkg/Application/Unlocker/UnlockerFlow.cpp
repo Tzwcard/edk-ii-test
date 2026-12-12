@@ -91,9 +91,13 @@ EFI_STATUS RunUnlocker(
         if (Attributes != VariableAttributes) {
             return EFI_ACCESS_DENIED;
         }
-        Operation = DecodeRecord(Record, RecordSize, &Blob);
+        Operation = TPMBlob::Decode(Record, RecordSize, &Blob);
         if (Operation != EFI_SUCCESS) {
             return Operation;
+        }
+        if (Blob.Sha256PcrMask != BIT15) {
+            ZeroMem(&Blob, sizeof(Blob));
+            return EFI_SECURITY_VIOLATION;
         }
         TPMSecurity Tpm;
         UINTN SecretSize = sizeof(Secret);
