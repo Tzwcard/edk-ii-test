@@ -48,7 +48,7 @@ EFI_STATUS RunUnlocker(
         if (Operation != EFI_SUCCESS) {
             return Operation;
         }
-#ifdef MDEPKG_NDEBUG
+#ifndef MDEPKG_NDEBUG
         // Opt-in 测试：当前机器SB是关的，需要忽略SB状态
         SecureBoot = TRUE;
 #endif
