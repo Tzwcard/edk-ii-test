@@ -82,7 +82,8 @@ public:
     EFI_STATUS ReadGlobalRangeUser1(
         IN CONST UINT8 *Pin, IN UINT32 PinSize, OUT TCG_SECURITY_GLOBAL_RANGE *Range
     );
-    // 在同一会话中仅清除 ReadLocked/WriteLocked，再通过 Get 验证。
+    // User1 会话中仅清除 ReadLocked/WriteLocked；Set 和 EndSession 均成功后，
+    // 重新 Discovery，要求 LockingEnabled=TRUE、Locked=FALSE；不依赖 Global Range Get。
     // 不修改锁定使能、范围几何参数、凭据或 MBR Done。
     EFI_STATUS UnlockGlobalRangeUser1(IN CONST UINT8 *Pin, IN UINT32 PinSize);
     // 独立的显式操作，完成后通过无需认证的 Discovery 验证。

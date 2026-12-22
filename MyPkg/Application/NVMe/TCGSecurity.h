@@ -53,7 +53,8 @@ public:
     EFI_STATUS ReadGlobalRangeUser1(
         IN CONST UINT8 *Pin, IN UINT32 PinSize, OUT TCG_SECURITY_GLOBAL_RANGE *Range
     );
-    // 在同一个 User1 会话内执行 Set 并读回验证，不回滚或重试 Set。
+    // 在同一个 User1 会话内执行 Set，仅读回 7/8 列验证两项 Locked=FALSE。
+    // 不要求读取使能列；不回滚或重试 Set。
     EFI_STATUS UnlockAndVerifyUser1(IN CONST UINT8 *Pin, IN UINT32 PinSize);
     // 仅设置 MBRControl.Done=TRUE，不解锁、不修改 Enable 或复位策略。
     // 硬盘必须已授予 User1 对该列的 ACE；拒绝后直接返回失败。
@@ -88,7 +89,8 @@ private:
     TCG_RESULT _Exchange(
         IN OUT UINT8 Buffer[512], IN UINT32 SendSize, OUT TCG_PARSE_STRUCT *Response = NULL
     );
-    TCG_RESULT _GetGlobalRange(OUT TCG_SECURITY_GLOBAL_RANGE *Range);
+    TCG_RESULT _GetGlobalRange(
+        OUT TCG_SECURITY_GLOBAL_RANGE *Range, IN BOOLEAN IncludeEnable = TRUE);
     TCG_RESULT _SetMbrDone(VOID);
 };
 

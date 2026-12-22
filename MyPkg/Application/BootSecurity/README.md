@@ -67,7 +67,8 @@ OACS 支持 Security Send/Receive，且自动选择或显式指定的安全协�
 
 工厂仅检查安全能力，不改变硬盘密码、锁定状态或 MBR。
 Unlocker 对已启用且已解锁的设备跳过认证；SSC 的 MBR 尚待完成时仍需要派生密码并设置 MBR Done。
-SSC 解锁使用 Global Range 的精确读回验证，ATA 使用状态读回；不自动重发认证或解锁命令。
+SSC 解锁在 User1 Set/EndSession 成功后，通过 Discovery 验证 LockingEnabled=1、Locked=0；
+ATA 使用状态读回。查询或验证失败均报错，不自动重发认证或解锁命令。
 ATA Unlock（`0x0002`）成功并读回 `Locked=0` 后，显式执行 Freeze Lock（`0x0005`），
 再确认 `Frozen=1`。Freeze 失败原样上报且不重试，PCR15 阶段关闭仍执行；
 未执行 Unlock 的已解锁跳过分支不会额外发送 Freeze。

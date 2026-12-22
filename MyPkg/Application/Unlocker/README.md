@@ -30,7 +30,8 @@ PCR15 在变量/设备操作前从 A 推进到 B，所有业务返回路径均�
     - 失败路径不能直接带着仍可解封的 B 交接控制权，需按下文阶段约定处理
 9. 使用 `Gen_UserPassword(og_nvme_secret, Identity, Password)` 派生原始 32 字节解锁密码，
    salt 为当前盘 `Serial || Model`，PBKDF2-HMAC-SHA256 迭代 1048576 次，失败则退出
-    - （TCG SSC）使用 `user1`、Global Range，操作完成后检查 `R&WLocked=0`；
+    - （TCG SSC）使用 `user1`、Global Range，Set 和 EndSession 成功后，
+      重新 Discovery 检查 `LockingEnabled=1`、`Locked=0`；
       MBR Shadowing 已启用且 Done 未完成时置 `MBRDone=1` 并读回验证
     - （ATA SEC）使用 `User` 执行 `0x0002 Unlock`，读回确认 `Locked=0` 后，
       发送 `0x0005 Freeze Lock` 并读回确认 `Frozen=1`；失败不重试，仍关闭 PCR15 阶段

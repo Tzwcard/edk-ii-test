@@ -228,6 +228,8 @@ static unsigned Starts, Ends, Unlocks, Sends, Receives, Stalls;
 static unsigned OpalFault, Busy;
 static UINT32 ExpectedMediaId = 7;
 static BOOLEAN GetRequest, RangeLocked, MbrDone;
+static UINT32 GetFirstColumn;
+static unsigned UnlockReadbackFault;
 #define TC(Call) assert((Call) == TcgResultSuccess)
 static EFI_STATUS EFIAPI Stall(UINTN Delay) {
     assert(Delay == 10000); Stalls++; return EFI_SUCCESS;
@@ -270,7 +272,8 @@ static EFI_STATUS EFIAPI Send(
         TC(TcgGetNextStartList(&Parse)); TC(TcgGetNextStartList(&Parse));
         TC(TcgGetNextStartName(&Parse)); TC(TcgGetNextUINT32(&Parse, &Column));
         assert(Column == TCG_CELL_BLOCK_START_COLUMN_NAME);
-        TC(TcgGetNextUINT32(&Parse, &Column)); assert(Column == 5);
+        TC(TcgGetNextUINT32(&Parse, &Column)); assert(Column == 5 || Column == 7);
+        GetFirstColumn = Column;
         TC(TcgGetNextEndName(&Parse)); TC(TcgGetNextStartName(&Parse));
         TC(TcgGetNextUINT32(&Parse, &Column)); assert(Column == TCG_CELL_BLOCK_END_COLUMN_NAME);
         TC(TcgGetNextUINT32(&Parse, &Column)); assert(Column == 8);
@@ -308,9 +311,12 @@ static EFI_STATUS EFIAPI Receive(
     TC(TcgAddStartList(&Create));
     if (GetRequest) {
         TC(TcgAddStartList(&Create));
-        for (unsigned Index = 0; Index < 4; Index++) {
+        unsigned First = OpalFault == 12 ? 7 : GetFirstColumn;
+        unsigned Count = OpalFault == 13 ? 0 : (OpalFault == 14 ? 1 : 9 - First);
+        for (unsigned Index = 0; Index < Count; Index++) {
             TC(TcgAddStartName(&Create));
-            TC(TcgAddUINT8(&Create, OpalFault == 8 ? 5 : (UINT8)(8 - Index))); // reorder / duplicate
+            TC(TcgAddUINT8(&Create, OpalFault == 8 ? (UINT8)First :
+                          (OpalFault == 15 ? 9 : (UINT8)(8 - Index)))); // reorder / duplicate
             TC(TcgAddUINT8(&Create, OpalFault == 9 ? 2 : (Index < 2 ? RangeLocked : TRUE)));
             TC(TcgAddEndName(&Create));
         }
@@ -327,6 +333,8 @@ static void ResetOpal(unsigned Fault = 0) {
     assert(Outstanding == 0); Starts = Ends = Unlocks = Sends = Receives = Stalls = Busy = 0;
     OpalFault = Fault; FailAllocateAt = 0;
     GetRequest = RangeLocked = MbrDone = FALSE;
+    GetFirstColumn = 0;
+    UnlockReadbackFault = 0;
 }
 static void TestOpal() {
     Sscp.SendData = Send; Sscp.ReceiveData = Receive; Boot.Stall = Stall;
@@ -371,8 +379,9 @@ static void TestOpal() {
     assert(Starts == 1 && Ends == 1 && Unlocks == 0 && Sends == 1);
     ResetOpal(); RangeLocked = TRUE;
     assert(Opal.UnlockAndVerifyUser1(Pin, 32) == EFI_SUCCESS);
-    assert(Starts == 1 && Ends == 1 && Unlocks == 1 && Sends == 1 && !RangeLocked);
-    const unsigned GetFaults[] = { 2, 7, 8, 9 };
+    assert(Starts == 1 && Ends == 1 && Unlocks == 1 && Sends == 1 && !RangeLocked &&
+           GetFirstColumn == 7);
+    const unsigned GetFaults[] = { 2, 7, 8, 9, 12, 13, 14, 15 };
     for (unsigned Fault : GetFaults) {
         ResetOpal(Fault); memset(&Range, 0xFF, sizeof(Range));
         assert(EFI_ERROR(Opal.ReadGlobalRangeUser1(Pin, 32, &Range)));
@@ -381,6 +390,16 @@ static void TestOpal() {
     }
     ResetOpal(10); RangeLocked = TRUE;
     assert(Opal.UnlockAndVerifyUser1(Pin, 32) == EFI_DEVICE_ERROR && Starts == 1 && Ends == 1);
+    ResetOpal(12); RangeLocked = TRUE; // 设备只返回 Locked 两列，解锁验证不依赖使能列。
+    assert(Opal.UnlockAndVerifyUser1(Pin, 32) == EFI_SUCCESS);
+    assert(Starts == 1 && Ends == 1 && Unlocks == 1 && GetFirstColumn == 7);
+    const unsigned UnlockGetFaults[] = { 7, 8, 9, 13, 14, 15 };
+    for (unsigned Fault : UnlockGetFaults) {
+        ResetOpal(Fault); RangeLocked = TRUE;
+        assert(EFI_ERROR(Opal.UnlockAndVerifyUser1(Pin, 32)));
+        assert(Starts == 1 && Ends == 1 && Unlocks == 1 && Sends == 1);
+    }
+    puts("PASS: unlock read-back requests only columns 7/8; sparse full reads, empty/missing/duplicate/invalid columns fail closed.");
     puts("PASS: User1-only unlock/MBR Done, exact Core tokens, binary PIN, no auth/Send retry or Admin1 fallback.");
     puts("PASS: aligned/wiped buffers, bounded receive polling, method denial/session/transport errors and cleanup.");
 }
@@ -462,6 +481,7 @@ static EFI_STATUS EFIAPI NvmePass(
     if (Command->Cdw10 == 0) {
         assert(Command->Cdw0.Opcode == NVME_ADMIN_SECURITY_RECEIVE_CMD && Packet->TransferLength == 512);
         ProtocolReads++;
+        if (Unlocks != 0 && UnlockReadbackFault == 1) { return EFI_TIMEOUT; }
         UINT8 *Buffer = (UINT8 *)Packet->TransferBuffer;
         UINT8 Count = 0;
         if (AdvertiseSsc) { Buffer[8 + Count++] = 1; }
@@ -520,12 +540,19 @@ static EFI_STATUS EFIAPI NvmePass(
         assert(PreviousCdw10 == 0 && AdvertiseSsc);
         assert(Command->Cdw0.Opcode == NVME_ADMIN_SECURITY_RECEIVE_CMD && Packet->TransferLength == 4096);
         DiscoveryCalls++;
+        if (Unlocks != 0 && UnlockReadbackFault == 2) { return EFI_TIMEOUT; }
         if (NvmeFault == 14) {
             memcpy(Packet->TransferBuffer, DiscoveryBytes, DiscoveryLength);
             Packet->TransferLength = DiscoveryLength;
             return EFI_SUCCESS;
         }
         BuildDiscovery(Packet->TransferBuffer);
+        if (Unlocks != 0 && UnlockReadbackFault == 3) { Packet->TransferLength = 20; }
+        if (Unlocks != 0 && UnlockReadbackFault == 4) {
+            // TPer 特征后为 Locking 特征；Set 后异常关闭 LockingEnabled。
+            ((UINT8 *)Packet->TransferBuffer)[sizeof(TCG_LEVEL0_DISCOVERY_HEADER) + 16 + 4] &=
+                (UINT8)~BIT1;
+        }
         if (NvmeFault == 4) { Packet->TransferLength = 20; }
         return EFI_SUCCESS;
     }
@@ -575,9 +602,33 @@ static void TestNvmeSsc() {
     assert(Disk.ReadDiscovery(&Discovery) == EFI_SUCCESS && Discovery.LockingFeature.Locked);
     assert(Disk.ReadGlobalRangeUser1(Pin, 32, &Range) == EFI_SUCCESS && Range.ReadLocked);
     assert(Disk.HasTcgResult() && Starts == 1 && Ends == 1);
-    ResetOpal(); RangeLocked = TRUE;
+    ResetOpal(); RangeLocked = TRUE; DiscoveryCalls = 0;
     assert(Disk.UnlockGlobalRangeUser1(Pin, 32) == EFI_SUCCESS);
     assert(Starts == 1 && Ends == 1 && Unlocks == 1 && !RangeLocked && !MbrDone);
+    assert(DiscoveryCalls == 2 && Sends == 0 && Receives == 0 && GetFirstColumn == 0);
+    assert(Disk.HasTcgResult() && Disk.GetLastTcgResult().MethodStatus == 0);
+    ResetOpal(13); RangeLocked = TRUE; DiscoveryCalls = 0; // 若调用 Get，设备返回空列表。
+    assert(Disk.UnlockGlobalRangeUser1(Pin, 32) == EFI_SUCCESS);
+    assert(Starts == 1 && Ends == 1 && Unlocks == 1 && DiscoveryCalls == 2 && Sends == 0);
+    for (unsigned Fault = 1; Fault <= 4; Fault++) {
+        ResetOpal(); RangeLocked = TRUE; DiscoveryCalls = 0; UnlockReadbackFault = Fault;
+        EFI_STATUS Status = Disk.UnlockGlobalRangeUser1(Pin, 32);
+        assert(Status == (Fault <= 2 ? EFI_TIMEOUT :
+                          Fault == 3 ? EFI_COMPROMISED_DATA : EFI_DEVICE_ERROR));
+        assert(Starts == 1 && Ends == 1 && Unlocks == 1 && Sends == 0 && Outstanding == 0);
+        assert(Disk.HasTcgResult() && Disk.GetLastTcgResult().MethodStatus == 0);
+    }
+    ResetOpal(10); RangeLocked = TRUE; DiscoveryCalls = 0;
+    assert(Disk.UnlockGlobalRangeUser1(Pin, 32) == EFI_DEVICE_ERROR);
+    assert(Unlocks == 1 && DiscoveryCalls == 2 && RangeLocked);
+    for (unsigned Fault = 1; Fault <= 3; Fault++) {
+        ResetOpal(Fault); RangeLocked = TRUE; DiscoveryCalls = 0;
+        assert(EFI_ERROR(Disk.UnlockGlobalRangeUser1(Pin, 32)));
+        assert(Starts == 1 && DiscoveryCalls == 1); // 认证/Set/EndSession 失败，不继续读回。
+        assert(Unlocks == (Fault == 1 ? 0U : 1U));
+        assert(Ends == (Fault == 1 ? 0U : 1U));
+    }
+    puts("PASS: User1 Set/EndSession then Discovery unlock verification; no Get, no retries, read-back failures preserved.");
     ResetOpal(); DiscoveryCalls = 0;
     assert(Disk.SetMbrDoneUser1(Pin, 32) == EFI_SUCCESS && MbrDone);
     assert(Starts == 1 && Ends == 1 && DiscoveryCalls == 2 && Disk.HasTcgResult());

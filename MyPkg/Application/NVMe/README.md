@@ -150,7 +150,7 @@ if (Status != EFI_SUCCESS) {
 | `UnlockAtaUser()` | 显式发送 0xEF 的 Unlock 操作，随后重读状态验证；只使用 User 密码 |
 | `ReadDiscovery()` | 先读支持协议列表并确认 0x01，再读取 Level 0 Discovery，返回 SSC、动态 BaseComId、锁定及 MBR 状态 |
 | `ReadGlobalRangeUser1()` | 一次 User1 认证，Get Global Range 的 Read/WriteLockEnabled、Read/WriteLocked |
-| `UnlockGlobalRangeUser1()` | 一次 User1 会话内仅清除 ReadLocked/WriteLocked，随后 Get 验证两者均为 0 |
+| `UnlockGlobalRangeUser1()` | 一次 User1 会话仅清除 ReadLocked/WriteLocked；Set/EndSession 成功后，Discovery 验证 LockingEnabled=1、Locked=0 |
 | `SetMbrDoneUser1()` | 独立的一次 User1 会话，仅设置 MBRControl.Done=1，结束会话后通过 Discovery 验证 |
 | `HasTcgResult()` / `GetLastTcgResult()` | 获取最近一次调用的会话/方法/传输诊断；以 API 返回的 `EFI_STATUS` 为最终结果 |
 
@@ -168,7 +168,8 @@ if (Status != EFI_SUCCESS) {
   不支持的 SSC 返回 `EFI_UNSUPPORTED`；畸形、重复已知特征、无效 ComID、截断数据均拒绝。
 - 安全层读接口输出仅在 `EFI_SUCCESS` 时有效，失败时清零。
   `ReadGlobalRangeUser1()` 需要认证，错误 PIN 可能消耗重试额度。
-- User1 需要事先具有 Global Range Get/Set 和 MBRControl.Done 对应的磁盘侧权限。
+- User1 解锁需要 Global Range Set 权限；独立 Get API 另需对应 Get 权限。
+  MBRControl.Done 需要单独的磁盘侧权限。
   缺少权限则直接返回失败，不改 ACE，也不尝试其他身份。
 - Set 成功后，验证或 EndSession 仍可能失败；返回失败不代表磁盘没有变化，不自动回滚或重试。
   MBR Done 方法成功也不等于整个 API 成功，必须检查其最终返回值。
@@ -206,7 +207,7 @@ Freeze 不使用密码，也不提供解除冻结接口，恢复条件由设备�
 调用者选定控制器并确认单盘/能力
   → ReadIdentity / ReadDiscovery（无认证）
   → 上层推进 PCR15 A→B，解封并派生 User1 PIN
-  → UnlockGlobalRangeUser1（含 Global Range 读回验证）
+  → UnlockGlobalRangeUser1（Set/EndSession 后通过 Discovery 验证未锁定）
   → 按盘的 MBR 配置显式调用 SetMbrDoneUser1
   → 清理 PIN/秘密，上层保证 PCR15 B→C 后才交接
 ```

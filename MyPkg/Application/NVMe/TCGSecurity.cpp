@@ -215,11 +215,14 @@ TCG_RESULT TCGSecurity::_Exchange(
     return TcgResultFailure;
 }
 
-TCG_RESULT TCGSecurity::_GetGlobalRange(OUT TCG_SECURITY_GLOBAL_RANGE *Range) {
+TCG_RESULT TCGSecurity::_GetGlobalRange(
+    OUT TCG_SECURITY_GLOBAL_RANGE *Range, IN BOOLEAN IncludeEnable) {
     UINT8 Buffer[512] = {};
     UINT32 SendSize;
     TCG_CREATE_STRUCT Create;
     TCG_PARSE_STRUCT Parse;
+    UINT8 FirstColumn = IncludeEnable ? 5 : 7;
+    UINT8 Required = IncludeEnable ? 0x0F : 0x0C;
     ERROR_CHECK(TcgInitTcgCreateStruct(&Create, Buffer, sizeof(Buffer)));
     ERROR_CHECK(TcgStartComPacket(&Create, _base_com_id, _session.ComIdExtension));
     ERROR_CHECK(TcgStartPacket(&Create, _session.TperSessionId, _session.HostSessionId, 0, 0, 0));
@@ -229,7 +232,7 @@ TCG_RESULT TCGSecurity::_GetGlobalRange(OUT TCG_SECURITY_GLOBAL_RANGE *Range) {
     ERROR_CHECK(TcgAddStartList(&Create));
     ERROR_CHECK(TcgAddStartName(&Create));
     ERROR_CHECK(TcgAddUINT8(&Create, TCG_CELL_BLOCK_START_COLUMN_NAME));
-    ERROR_CHECK(TcgAddUINT8(&Create, 5)); // ReadLockEnabled 列
+    ERROR_CHECK(TcgAddUINT8(&Create, FirstColumn)); // 完整查询从使能列开始；解锁验证只读 Locked。
     ERROR_CHECK(TcgAddEndName(&Create));
     ERROR_CHECK(TcgAddStartName(&Create));
     ERROR_CHECK(TcgAddUINT8(&Create, TCG_CELL_BLOCK_END_COLUMN_NAME));
@@ -246,18 +249,38 @@ TCG_RESULT TCGSecurity::_GetGlobalRange(OUT TCG_SECURITY_GLOBAL_RANGE *Range) {
     ERROR_CHECK(TcgGetNextStartList(&Parse));
     ERROR_CHECK(TcgGetNextStartList(&Parse));
     UINT8 Seen = 0;
-    for (UINTN Index = 0; Index < 4; Index++) {
+    BOOLEAN Ended = FALSE;
+    // 最多四列加一个 EndList；提前结束也须检查必需列，不补默认值。
+    for (UINTN Index = 0; Index <= 4; Index++) {
+        TCG_TOKEN Token;
+        ERROR_CHECK(TcgGetNextToken(&Parse, &Token));
+        if (Token.Type == TcgTokenTypeEndList) {
+            Ended = TRUE;
+            break;
+        }
+        if (Token.Type != TcgTokenTypeStartName || Index == 4) {
+            DEBUG((DEBUG_ERROR, "TCG GlobalRange Get: unexpected token=%u, seen=0x%x\n",
+                   Token.Type, Seen));
+            return TcgResultFailure;
+        }
         UINT32 Column;
-        ERROR_CHECK(TcgGetNextStartName(&Parse));
         ERROR_CHECK(TcgGetNextUINT32(&Parse, &Column));
-        if (Column < 5 || Column > 8 || (Seen & (1U << (Column - 5))) != 0) {
+        if (Column < FirstColumn || Column > 8 || (Seen & (1U << (Column - 5))) != 0) {
+            DEBUG((DEBUG_ERROR, "TCG GlobalRange Get: unexpected/duplicate column=%u\n", Column));
             return TcgResultFailure;
         }
         Seen |= (UINT8)(1U << (Column - 5));
         ERROR_CHECK(TcgGetNextBOOLEAN(&Parse, &Values[Column - 5]));
+        DEBUG((DEBUG_INFO, "TCG GlobalRange Get: column=%u value=%u\n",
+               Column, Values[Column - 5]));
         ERROR_CHECK(TcgGetNextEndName(&Parse));
     }
-    ERROR_CHECK(TcgGetNextEndList(&Parse));
+    if (!Ended || Seen != Required) {
+        DEBUG((DEBUG_ERROR,
+               "TCG GlobalRange Get: incomplete columns, requested=%u..8 seen=0x%x missing=0x%x\n",
+               FirstColumn, Seen, Required & ~Seen));
+        return TcgResultFailure;
+    }
     ERROR_CHECK(TcgGetNextEndList(&Parse));
     ERROR_CHECK(TcgGetNextEndOfData(&Parse));
     *Range = TCG_SECURITY_GLOBAL_RANGE{ Values[0], Values[1], Values[2], Values[3] };
@@ -297,7 +320,7 @@ EFI_STATUS TCGSecurity::UnlockAndVerifyUser1(IN CONST UINT8 *Pin, IN UINT32 PinS
     if (Status == EFI_SUCCESS) {
         TCG_SECURITY_GLOBAL_RANGE Range = {};
         _result.MethodStatus = 0xFF;
-        Result = _GetGlobalRange(&Range);
+        Result = _GetGlobalRange(&Range, FALSE);
         Status = _MethodResult(Result, _result.MethodStatus);
         if (Status == EFI_SUCCESS && (Range.ReadLocked || Range.WriteLocked)) {
             Status = EFI_DEVICE_ERROR;

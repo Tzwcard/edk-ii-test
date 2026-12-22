@@ -429,8 +429,19 @@ EFI_STATUS NVMeSecurity::UnlockGlobalRangeUser1(IN CONST UINT8 *Pin, IN UINT32 P
         return Status;
     }
     TCGSecurity Security(_commands.GetSecurityCommandProtocol(), 0, Discovery.BaseComId, _commands.GetIoAlign());
-    Status = Security.UnlockAndVerifyUser1(Pin, PinSize);
-    _last_tcg = Security.GetLastResult();
+    Status = Security.UnlockUser1(Pin, PinSize);
+    TCG_SECURITY_RESULT Result = Security.GetLastResult();
+    if (Status == EFI_SUCCESS) {
+        NVME_TCG_DISCOVERY After = {};
+        Status = ReadDiscovery(&After);
+        if (Status == EFI_SUCCESS &&
+            (!After.LockingFeature.LockingEnabled || After.LockingFeature.Locked)) {
+            LOG_E("TCG unlock read-back failed: LockingEnabled=%u Locked=%u\r\n",
+                  After.LockingFeature.LockingEnabled, After.LockingFeature.Locked);
+            Status = EFI_DEVICE_ERROR;
+        }
+    }
+    _last_tcg = Result; // Discovery 会清除诊断；保留本次 Set/EndSession 的结果。
     _has_tcg = TRUE;
     return Status;
 }

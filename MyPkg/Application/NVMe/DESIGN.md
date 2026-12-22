@@ -272,21 +272,26 @@ CellBlock 的 StartColumn/EndColumn 参数名编码分别为 3/4。
 
 ### UnlockGlobalRangeUser1
 
-NVMeSecurity 调用 `TCGSecurity::UnlockAndVerifyUser1()`：
+NVMeSecurity 调用 `TCGSecurity::UnlockUser1()`，结束会话后读取 Discovery：
 
 ```text
 StartSession(User1)
   → Set(GlobalRange, Values={7:FALSE, 8:FALSE})
-  → 同一会话 Get 列5..8
-  → 要求 ReadLocked=0 且 WriteLocked=0
   → EndSession
+  → 重新读取协议列表及 Level 0 Discovery
+  → 要求 LockingEnabled=1 且 Locked=0
 ```
 
 Values 参数名编码为 1。只修改列 7/8，不改变 Read/WriteLockEnabled、范围起点或长度。
-Set 成功而读回仍锁定，返回 `EFI_DEVICE_ERROR`；不会重发 Set。
+只有认证、Set、EndSession 和 Discovery 读回均成功才返回成功；不依赖 Global Range Get。
+读回仍锁定或 LockingEnabled 异常关闭时返回 `EFI_DEVICE_ERROR`，查询失败原样返回；
+不会重发 Set，不改试其他认证身份或协议。保留 Set/EndSession 的 TCG 诊断结果。
 
 独立 `TCGSecurity::UnlockUser1()` 只有 Set 和 EndSession，不读回。
 这与 NVMeSecurity 的“解锁并验证”不能混为一谈。
+独立 `TCGSecurity::UnlockAndVerifyUser1()` 仍在同一会话 Get 列 7/8 并严格验证；
+它要求 User1 具有对应 Get 权限，正常 NVMe 解锁流程不调用该接口。
+独立 Get 的响应可重排，但不能缺列、重复、额外返回列或使用非 Boolean 值。
 
 ### SetMbrDoneUser1
 
