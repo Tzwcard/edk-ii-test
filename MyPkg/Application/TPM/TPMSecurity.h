@@ -40,6 +40,18 @@ class TPMSecurity : private TPMCommand {
         IN TPM_SHA256_SELECTION Selection,
         OUT TPM_SEALED_BLOB *Blob,
         OUT UINT32 *TpmRc);
+    // 使用显式预期 PCR 组合摘要建立 trial policy，封存时不要求实际 PCR 匹配。
+    // ExpectedPcrDigest = SHA256(按 PCR 索引升序拼接的所选 PCR 预期值)。
+    // 单个 PCR15 的预期值为 B 时，此参数为 SHA256(B)，不是 B 本身。
+    // 不修改 PCR；实际 Unseal 仍检查当前 PCR。输入/输出缓冲区不得重叠。
+    EFI_STATUS SealForPcrDigest(
+        IN EFI_TCG2_PROTOCOL *Tcg2,
+        IN CONST UINT8 *Secret,
+        IN UINTN SecretSize,
+        IN TPM_SHA256_SELECTION Selection,
+        IN CONST UINT8 ExpectedPcrDigest[TPM_SHA256_DIGEST_SIZE],
+        OUT TPM_SEALED_BLOB *Blob,
+        OUT UINT32 *TpmRc);
     // Selection 须与 Blob.Sha256PcrMask 完全一致，在 TPM I/O 前检查。
     // SecretSize 输入容量，输出实际或所需长度；失败时清零输出缓冲区。
     EFI_STATUS Unseal(
@@ -51,6 +63,14 @@ class TPMSecurity : private TPMCommand {
         OUT UINT32 *TpmRc);
 
   private:
+    EFI_STATUS _Seal(
+        IN EFI_TCG2_PROTOCOL *Tcg2,
+        IN CONST UINT8 *Secret,
+        IN UINTN SecretSize,
+        IN TPM_SHA256_SELECTION Selection,
+        IN CONST UINT8 *ExpectedPcrDigest OPTIONAL,
+        OUT TPM_SEALED_BLOB *Blob,
+        OUT UINT32 *TpmRc);
     static BOOLEAN _SelectionIsValid(IN UINT32 Mask);
     BOOLEAN _SendStorageParentPublic();
     EFI_STATUS _CreateStoragePrimary(OUT UINT32 *Handle, OUT UINT8 *Name, OUT UINT16 *NameSize);
@@ -58,14 +78,16 @@ class TPMSecurity : private TPMCommand {
     EFI_STATUS _GetSessionNonce(OUT UINT8 NonceCaller[32]);
     EFI_STATUS _StartPolicySession(
         IN UINT8 SessionType, IN CONST UINT8 NonceCaller[32], OUT UINT32 *SessionHandle);
-    EFI_STATUS _PolicyCurrentPcrs(IN UINT32 SessionHandle, IN UINT32 Mask);
+    EFI_STATUS _PolicyPcrs(
+        IN UINT32 SessionHandle, IN UINT32 Mask, IN CONST UINT8 *ExpectedPcrDigest OPTIONAL);
     EFI_STATUS _PolicyAllowUnseal(IN UINT32 SessionHandle);
     EFI_STATUS _PolicyReadDigest(IN UINT32 SessionHandle, OUT UINT8 PolicyDigest[32]);
     EFI_STATUS _BuildPcrPolicy(
         IN UINT8 SessionType,
         IN UINT32 Mask,
         OUT UINT32 *SessionHandle,
-        OUT UINT8 PolicyDigest[32]);
+        OUT UINT8 PolicyDigest[32],
+        IN CONST UINT8 *ExpectedPcrDigest = NULL);
     EFI_STATUS _CreateSealedData(
         IN UINT32 ParentHandle,
         IN CONST UINT8 *Secret,

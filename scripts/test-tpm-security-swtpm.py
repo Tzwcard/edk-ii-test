@@ -24,9 +24,12 @@ lib.HostReadPcr.argtypes = [c.c_uint32, c.c_void_p, c.POINTER(c.c_uint32)]
 lib.HostExtendPcr.argtypes = [c.c_uint32, c.c_void_p, c.POINTER(c.c_uint32)]
 lib.HostSeal.argtypes = [c.c_uint32, c.c_void_p, c.c_size_t, c.c_void_p,
                         c.POINTER(c.c_size_t), c.POINTER(c.c_uint32)]
+lib.HostSealForPcrDigest.argtypes = [
+    c.c_uint32, c.c_void_p, c.c_size_t, c.c_void_p, c.c_void_p,
+    c.POINTER(c.c_size_t), c.POINTER(c.c_uint32)]
 lib.HostUnseal.argtypes = [c.c_uint32, c.c_void_p, c.c_size_t, c.c_void_p,
                           c.POINTER(c.c_size_t), c.POINTER(c.c_uint32)]
-for name in ("HostReadPcr", "HostExtendPcr", "HostSeal", "HostUnseal"):
+for name in ("HostReadPcr", "HostExtendPcr", "HostSeal", "HostSealForPcrDigest", "HostUnseal"):
     getattr(lib, name).restype = c.c_uint64
 ERROR = 1 << 63
 EXPECTED = b"TPMSecurity PCR15 test\0"
@@ -200,6 +203,58 @@ with tempfile.TemporaryDirectory(prefix="tpm-security-", dir="/dev/shm") as dire
             unseal(mask, record, expected_status=ERROR | 26)
             print("PASS: PCR7+15 policy, either selected PCR changing rejects; unselected PCR does not.")
             print("PASS: tpm2-tools SHA256:7,15 digest/unseal interoperability; no empty-password bypass.")
+            # 当前 PCR15 已改变，在此状态封存到下一次启动预期的 B，不重置或扩展当前 PCR。
+            firmware_digest = hashlib.sha256(b"forward-firmware-A").digest()
+            enter_digest = hashlib.sha256(b"forward-enter-B").digest()
+            expected_a = hashlib.sha256(bytes(32) + firmware_digest).digest()
+            expected_b = hashlib.sha256(expected_a + enter_digest).digest()
+            before_pcr, before_extends = read_pcr(15), lib.HostExtends()
+            assert before_pcr != expected_b
+            forward_records = []
+            for forward_mask, values in (
+                (1 << 15, expected_b), ((1 << 7) | (1 << 15), bytes(32) + expected_b)):
+                forward_buffer = c.create_string_buffer(2200)
+                forward_size = c.c_size_t(len(forward_buffer))
+                assert lib.HostSealForPcrDigest(
+                    forward_mask, EXPECTED, len(EXPECTED), hashlib.sha256(values).digest(),
+                    forward_buffer, c.byref(forward_size), c.byref(rc)) == 0, hex(rc.value)
+                forward_record = forward_buffer.raw[:forward_size.value]
+                forward_records.append((forward_mask, forward_record))
+                assert lib.HostExtends() == before_extends and read_pcr(15) == before_pcr
+                unseal(forward_mask, forward_record, expected_status=ERROR | 26)
+            # 仅重启本测试的私有 swtpm，保留其持久对象种子，模拟下一次平台启动。
+            lib.HostDisconnect()
+            emulator.terminate()
+            emulator.wait(timeout=5)
+            for path in (server, control):
+                path.unlink(missing_ok=True)
+            emulator = subprocess.Popen([
+                "swtpm", "socket", "--tpm2", "--tpmstate", f"dir={state}",
+                "--ctrl", f"type=unixio,path={control}", "--server", f"type=unixio,path={server}",
+                "--flags", "not-need-init,startup-clear",
+            ], stdout=log, stderr=subprocess.STDOUT)
+            deadline = time.monotonic() + 10
+            while not server.exists():
+                if emulator.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError("private swtpm restart failed")
+                time.sleep(0.05)
+            assert lib.HostConnect(os.fsencode(server)) == 1
+            assert read_pcr(15) == bytes(32)
+            assert lib.HostExtendPcr(15, firmware_digest, c.byref(rc)) == 0
+            assert read_pcr(15) == expected_a
+            for forward_mask, forward_record in forward_records:
+                unseal(forward_mask, forward_record, expected_status=ERROR | 26)
+            assert lib.HostExtendPcr(15, enter_digest, c.byref(rc)) == 0
+            assert read_pcr(15) == expected_b
+            for forward_mask, forward_record in forward_records:
+                unseal(forward_mask, forward_record)
+            extend(7, b"forward-PCR7-changed")
+            unseal(*forward_records[0])
+            unseal(*forward_records[1], expected_status=ERROR | 26)
+            extend(15, b"forward-close-C")
+            for forward_mask, forward_record in forward_records:
+                unseal(forward_mask, forward_record, expected_status=ERROR | 26)
+            print("PASS: forward seal leaves PCR unchanged; restart -> A denial -> B Unseal -> C denial.")
         finally:
             lib.HostDisconnect()
             emulator.terminate()

@@ -114,3 +114,16 @@ extern "C" UINT64 HostUnseal(
     ZeroMem(&Blob, sizeof(Blob));
     return Status;
 }
+
+extern "C" UINT64 HostSealForPcrDigest(
+    UINT32 Mask, CONST UINT8 *Secret, UINTN SecretSize, CONST UINT8 *PcrDigest,
+    UINT8 *Record, UINTN *RecordSize, UINT32 *Rc
+) {
+    TPMSecurity Tpm;
+    TPM_SEALED_BLOB Blob = {};
+    EFI_STATUS Status = Tpm.SealForPcrDigest(
+        &Protocol, Secret, SecretSize, TPM_SHA256_SELECTION{Mask}, PcrDigest, &Blob, Rc);
+    if (Status == EFI_SUCCESS) { Status = TPMBlob::Encode(&Blob, Record, RecordSize); }
+    ZeroMem(&Blob, sizeof(Blob));
+    return Status;
+}

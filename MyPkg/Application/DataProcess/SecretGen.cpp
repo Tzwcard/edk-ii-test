@@ -7,7 +7,8 @@ extern "C" {
 #include <Library/DebugLib.h>
 }
 
-#include "PskGen.h"
+#include "SecretGen.h"
+#include "../Util/DebugPrint.h"
 
 STATIC CONST UINT8 _Salt[] = {
     0xfd, 0xd1, 0x43, 0x0a, 0xd7, 0x34, 0x19, 0xbc,
@@ -17,14 +18,15 @@ STATIC CONST UINT8 _Salt[] = {
 };
 STATIC CONST UINTN _SaltSplit = 12;
 STATIC_ASSERT (sizeof (_Salt) > _SaltSplit, "_SaltSplit should be less than size of _Salt");
+STATIC_ASSERT (sizeof (_Salt) != 0, "_SaltSplit should be not empty");
 
 // This key below should NOT be published anywhere else
 STATIC CONST UINT8 _HMACKey[] = "PerOpERo-PunchOS-UserPSK-(u95<'k\\!4/+PybMT}";
 
 STATIC
 BOOLEAN
-CalculatePresharedKey(
-    OUT UINT8 PresharedKey[SHA256_DIGEST_SIZE],
+CalculateSecret(
+    OUT UINT8 Secret[SHA256_DIGEST_SIZE],
     IN CONST CHAR8 DeviceModel[40],
     IN CONST CHAR8 DeviceSerial[20],
     IN CONST UINT8 *Key,
@@ -45,7 +47,7 @@ CalculatePresharedKey(
            HmacSha256Update (Context, _Salt, _SaltSplit) &&
            HmacSha256Update (Context, DeviceSerial, 20) &&
            HmacSha256Update (Context, _Salt + _SaltSplit, sizeof (_Salt) - _SaltSplit) &&
-           HmacSha256Final  (Context, PresharedKey);
+           HmacSha256Final  (Context, Secret);
 
   HmacSha256Free (Context);
 
@@ -53,8 +55,8 @@ CalculatePresharedKey(
 }
 
 EFI_STATUS
-GeneratePSK(
-  OUT UINT8 PresharedKey[PSK_SIZE],
+GenerateSecret(
+  OUT UINT8 Secret[PSK_SIZE],
   IN CONST NVME_DRIVE_INFO *DriveInfo
 )
 {
@@ -64,13 +66,13 @@ GeneratePSK(
 
   // Currently just use simple Hmac-Sha256 to make psk
   // No any check, no data limiter, no nothing
-  Result = CalculatePresharedKey (
+  Result = CalculateSecret (
     HashResult, DriveInfo->Model, DriveInfo->Serial,
     _HMACKey, sizeof (_HMACKey) - 1
   );
 
   if (!Result) {
-    DEBUG ((DEBUG_ERROR, "Failed to create pre-shared key.\r\n"));
+    LOG_E("Failed to create initial secret.\r\n");
     return EFI_ABORTED;
   }
 

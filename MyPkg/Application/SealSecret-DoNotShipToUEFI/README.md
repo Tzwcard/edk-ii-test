@@ -7,12 +7,15 @@
 
 ## 执行逻辑
 
+工厂兼容派生函数见 [UserSecret](./UserSecret.md)，已接入本程序的 `GenSecretUser()`。
+
 实现入口为 `SealSecret.cpp`，业务流程在 `SealSecretFlow.cpp`；
 共用工具和配置见 [`BootSecurity`](../BootSecurity/README.md)。
 整个目录只用于工厂程序，不编译进 Unlocker 或量产固件。
-默认配置关闭，`GenSecretUser()` 为返回 `EFI_UNSUPPORTED` 的占位，须接入实际算法后才能使用。
-PCR15 阶段在设备/算法操作前进入 B，
-所有业务返回路径在交接前关闭到 C。
+当前启用全零 A 的手动测试配置，步骤及量产 TODO 见 [BootSecurity](../BootSecurity/README.md#配置及算法)。
+`GenSecretUser()` 调用 `Gen_UserSecret()`，生成固定 32 字节秘密材料。
+本程序通过 USB 在 BDS 后运行。（要求检查固件 Unlocker 已使 PCR15 到达配置的 C 吗？）
+程序保持当前 PCR 不变，按预期 B 建立封存策略，返回前确认 PCR15 仍为 C。
 
 1. 检查是否存在并只存在单个 NVMe 硬盘，不存在则退出
 2. 检查 NVMe 安全设置，如果不支持 SSC 或不支持 ATA Device Server Password Security Protocol（0xEF）则退出
@@ -22,30 +25,29 @@ PCR15 阶段在设备/算法操作前进入 B，
     - 在 ATA Security 下为 user 密码材料
     - 算法待定，但大概率是 SHA-256/SHA-256-HMAC
     - 该算法只存在于此 App 以及硬盘加密/锁定程序内
-5. 在流程开始时已建立的 SHA256 PCR15=B 上，将 `og_nvme_secret` 封入 TPM 2.0，
-    使用 PCR15 策略获取解封装材料，失败则退出
+5. 计算预期 `B=SHA256(A || EnterDigest)`，再计算 `SHA256(B)` 作为 PCR 组合摘要，
+    调用 `SealForPcrDigest()` 将 `og_nvme_secret` 绑定到预期 PCR15=B，失败则退出
     - 无论是否失败，封入操作后马上清理内存内的密码
-    - 封入后在同一 B 状态验证 Unseal 流程确定是否成功，不能为自检再次 Extend 应用阶段 digest
+    - 当前 PCR15=C，不执行 Unseal 自检；下次正常启动在真实 B 解封验证
 6. 检查 UEFI 变量 (NV | BS) 是否存在，存在则移除，移除失败则退出
     - 此 App 只作用在工厂初始化阶段，所以该变量不需要管它是否为旧数据
     - 读写删除可参照 UEFINVTest
 7. 将数据写入到上述 UEFI 变量内，失败则退出
     - 数据直接使用 TPMBlob 编码，不保存 Model/Serial
-    - 换盘时 KDF 使用当前硬盘的 Serial，原始盘信息由工厂数据库保存
+    - 换盘时 KDF 使用当前硬盘的 Serial 和 Model，原始盘信息由工厂数据库保存
     - TPM 校验对象完整性及 public/private 绑定，不提供记录写入者身份认证
     - 写入后验证数据一致性
-8. 完成；交接前向 PCR15 Extend 与 Unlocker 相同的关闭 digest，推进到 C，清理秘密材料
+8. 清理秘密材料，读回确认 PCR15 仍为 C 后返回
 
 ## PCR 阶段约定
 
 - 完整约定见 [Application 总览：PCR15 阶段与 LUKS2 策略](../README.md#pcr15-阶段与-luks2-策略)。
-- 主板厂商在本程序之前向 SHA256 PCR15 Extend 一次固定 digest，建立 A；
-  SealSecret 与量产 Unlocker 使用相同应用阶段 digest 和测量顺序，均在 B 进行 Seal/Unseal。
-- 工厂流程需要保证本程序启动前没有其他组件改变 PCR15，不能仅凭同一次启动内 Seal→Unseal 成功，
-  就认定正式 Unlocker 的 B 一定相同。
+- 主板厂商建立 A；量产 Unlocker 执行 A→B→C，再由 BootManager 启动 USB 工厂工具。
+- SealSecret 使用相同 A 和应用阶段 digest 计算预期 B，通过 TRIAL PolicyPCR 建立策略。
+  它不复位或扩展 PCR15，当前处于 C 时仍可创建绑定 B 的对象。
 - 主控材料当前绑定 PCR15=B；Linux 三个 LUKS2 分区的对象另行绑定 PCR7 + PCR15=C，
   不把这两种策略混为一谈。LUKS provisioning 要使用 Linux 实际解锁阶段的 PCR7 状态。
-- 失败后若要交出控制权，同样不能留下仍可解封的 B；Extend 失败不能视为已关闭窗口。
+- 入口和返回前均检查实际 PCR15=C；检查失败时阻止交接。
 - 软件流程已有独立构建及 mock 验证；尚未完成目标固件和真实设备验证，未接入生产启动流程。
 
 ## Remarks

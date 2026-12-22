@@ -15,6 +15,8 @@ EFI_BOOT_SERVICES *gBS = &Services;
 static unsigned Mode, Calls, Stalls, Events;
 static UINT32 SelectedMask, SelectedIndex;
 static UINT8 Fuzz[4096], ExtendDigest[32];
+static BOOLEAN UseExpectedPolicy;
+static UINT8 ExpectedPcrDigest[32];
 VOID *EFIAPI ZeroMem(VOID *Data, UINTN Size) { return memset(Data, 0, Size); }
 VOID *EFIAPI CopyMem(VOID *To, CONST VOID *From, UINTN Size) { return memcpy(To, From, Size); }
 INTN EFIAPI CompareMem(CONST VOID *Left, CONST VOID *Right, UINTN Size) { return memcmp(Left, Right, Size); }
@@ -101,10 +103,13 @@ static EFI_STATUS EFIAPI Submit(
         Write32(Response + 2, Mode == 8 ? 47 : 48);
         Write32(Response + 10, 0x03000001); Response[15] = 32;
     } else if (Code == TPM_CC_PolicyPCR) {
-        assert(Size == 26 && Command[14] == 0 && Command[15] == 0);
-        assert(Read32(Command + 16) == 1 && Command[21] == 0x0B && Command[22] == 3);
+        UINT32 DigestSize = UseExpectedPolicy ? 32 : 0;
+        assert(Size == 26 + DigestSize && Command[14] == 0 && Command[15] == DigestSize);
+        if (UseExpectedPolicy) { assert(memcmp(Command + 16, ExpectedPcrDigest, 32) == 0); }
+        assert(Read32(Command + 16 + DigestSize) == 1 &&
+            Command[21 + DigestSize] == 0x0B && Command[22 + DigestSize] == 3);
         for (UINTN Index = 0; Index < 3; Index++) {
-            assert(Command[23 + Index] == (UINT8)(SelectedMask >> (Index * 8)));
+            assert(Command[23 + DigestSize + Index] == (UINT8)(SelectedMask >> (Index * 8)));
         }
         if (Mode == 4) { Write32(Response + 6, TPM_RC_VALUE); }
     } else if (Code == TPM_CC_PolicyCommandCode) {
@@ -190,30 +195,43 @@ int main() {
     }
     for (UINT32 Mask : { 0U, (1U << 24), 0xFFFFFFFFU }) {
         assert(Tpm.Seal(&Protocol, Secret, sizeof(Secret), TPM_SHA256_SELECTION{Mask}, &Decoded, &Rc) == EFI_INVALID_PARAMETER);
+        assert(Tpm.SealForPcrDigest(&Protocol, Secret, sizeof(Secret),
+            TPM_SHA256_SELECTION{Mask}, ExpectedPcrDigest, &Decoded, &Rc) == EFI_INVALID_PARAMETER);
         assert(Calls == 0);
     }
+    assert(Tpm.SealForPcrDigest(&Protocol, Secret, sizeof(Secret),
+        TPM_SHA256_SELECTION::Single(15), NULL, &Decoded, &Rc) == EFI_INVALID_PARAMETER);
+    assert(Calls == 0 && Rc == MAX_UINT32 && Decoded.PublicSize == 0);
     Blob.Sha256PcrMask = BIT15; Blob.Public[9] |= 0x40; Size = sizeof(Record);
     assert(TPMBlob::Encode(&Blob, Record, &Size) == EFI_INVALID_PARAMETER);
     Blob.Public[9] = 0x12; assert(TPMBlob::Encode(&Blob, Record, &Size) == EFI_SUCCESS); Needed = Size;
-    for (unsigned Test = 0; Test < 26; Test++) {
-        SelectedMask = Test < 24 ? 1U << Test : Masks[Test - 24];
-        for (Mode = 0; Mode < 10; Mode++) {
-            if (Mode == 7) { continue; }
-            Calls = Stalls = 0;
-            EFI_STATUS Status = Tpm.Seal(&Protocol, Secret, sizeof(Secret),
-                TPM_SHA256_SELECTION{SelectedMask}, &Decoded, &Rc);
-            assert(EFI_ERROR(Status) && Decoded.PublicSize == 0);
-            if (Mode == 3) { assert(Calls == 50 && Stalls == 49 && Status == EFI_NOT_READY); }
-            else { assert(Stalls == 0); }
-            if (Mode == 0) { assert(Calls == 1 && Status == EFI_TIMEOUT); }
-            if (Mode == 1 || Mode == 2) { assert(Calls == 1); }
-            if (Mode == 4) { assert(Calls == 4); }
-            if (Mode == 5) { assert(Calls == 5); }
-            if (Mode == 6) { assert(Calls == 6); }
-            if (Mode == 8) { assert(Calls == 3); }
-            if (Mode == 9) { assert(Calls == 7); }
+    memset(ExpectedPcrDigest, 0x6C, sizeof(ExpectedPcrDigest));
+    for (unsigned PolicyMode = 0; PolicyMode < 2; PolicyMode++) {
+        UseExpectedPolicy = PolicyMode != 0;
+        for (unsigned Test = 0; Test < 26; Test++) {
+            SelectedMask = Test < 24 ? 1U << Test : Masks[Test - 24];
+            for (Mode = 0; Mode < 10; Mode++) {
+                if (Mode == 7) { continue; }
+                Calls = Stalls = 0;
+                EFI_STATUS Status = UseExpectedPolicy
+                    ? Tpm.SealForPcrDigest(&Protocol, Secret, sizeof(Secret),
+                        TPM_SHA256_SELECTION{SelectedMask}, ExpectedPcrDigest, &Decoded, &Rc)
+                    : Tpm.Seal(&Protocol, Secret, sizeof(Secret),
+                        TPM_SHA256_SELECTION{SelectedMask}, &Decoded, &Rc);
+                assert(EFI_ERROR(Status) && Decoded.PublicSize == 0);
+                if (Mode == 3) { assert(Calls == 50 && Stalls == 49 && Status == EFI_NOT_READY); }
+                else { assert(Stalls == 0); }
+                if (Mode == 0) { assert(Calls == 1 && Status == EFI_TIMEOUT); }
+                if (Mode == 1 || Mode == 2) { assert(Calls == 1); }
+                if (Mode == 4) { assert(Calls == 4); }
+                if (Mode == 5) { assert(Calls == 5); }
+                if (Mode == 6) { assert(Calls == 6); }
+                if (Mode == 8) { assert(Calls == 3); }
+                if (Mode == 9) { assert(Calls == 7); }
+            }
         }
     }
+    UseExpectedPolicy = FALSE;
     UINT8 Digest[32]; memset(ExtendDigest, 0xA5, 32);
     for (SelectedIndex = 0; SelectedIndex < 24; SelectedIndex++) {
         SelectedMask = 1U << SelectedIndex; Mode = 10; Calls = Stalls = 0;
@@ -266,4 +284,5 @@ int main() {
     puts("PASS: PCR Read/Extend exact wire fields, one-shot Extend (including busy/timeout), bank/capability/error guards.");
     puts("PASS: logged MeasureAndExtend event framing, EV_NO_ACTION refusal, no retry on VOLUME_FULL/timeout.");
     puts("PASS: Seal failure cleanup, selection mismatch without I/O, and 20,000 sanitizer fuzz cases.");
+    puts("PASS: explicit expected PCR digest uses trial PolicyPCR size=32; all selections and failure cleanup.");
 }

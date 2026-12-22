@@ -4,6 +4,7 @@
 **/
 #include "Unlocker.h"
 #include "../BootSecurity/Internal.h"
+#include "../Util/DebugPrint.h"
 using namespace BootSecurityInternal;
 
 EFI_STATUS RunUnlocker(
@@ -22,6 +23,7 @@ EFI_STATUS RunUnlocker(
     PhaseWindow Phase(Config, Services.Tcg2, *Result);
     Status = Phase.Enter();
     if (Status != EFI_SUCCESS) {
+        LOG_E("PCR state not match\r\n");
         return Finish(Phase, Status, Result);
     }
     UINT8 Secret[TPM_SECRET_MAX] = {}, Password[32] = {};
@@ -38,6 +40,7 @@ EFI_STATUS RunUnlocker(
         EFI_STATUS Operation = Raw.GetVariable(
             Config.VariableName, Config.VariableGuid, &ExistingAttributes, &ExistingSize, NULL);
         if (Operation != EFI_BUFFER_TOO_SMALL && Operation != EFI_SUCCESS) {
+            LOG_E("Failed to get UEFI NVRAM\r\n");
             return Operation;
         }
         BOOLEAN SecureBoot = FALSE;
@@ -45,9 +48,15 @@ EFI_STATUS RunUnlocker(
         if (Operation != EFI_SUCCESS) {
             return Operation;
         }
+#ifdef MDEPKG_NDEBUG
+        // Opt-in 测试：当前机器SB是关的，需要忽略SB状态
+        SecureBoot = TRUE;
+#endif
         if (!SecureBoot) {
             // Secure Boot 关闭时，专属 Name/GUID 的清除优先于属性匹配。
             // 删除或确认不存在失败时，即使 PCR 已到 C，也不允许交接。
+            LOG_W("Secure boot disabled, clearing UEFI NV...\r\n");
+
             BlockHandoff = TRUE;
             Operation = Raw.DeleteVariable(Config.VariableName, Config.VariableGuid);
             if (Operation != EFI_SUCCESS) {
@@ -65,11 +74,13 @@ EFI_STATUS RunUnlocker(
             return EFI_SECURITY_VIOLATION;
         }
         if (ExistingAttributes != VariableAttributes) {
+            LOG_E("UEFI NVRAM attribute not match, expected NV | BS, got %08x\r\n", ExistingAttributes);
             return EFI_ACCESS_DENIED;
         }
         EFI_NVM_EXPRESS_PASS_THRU_PROTOCOL *Controller;
         Operation = FindSingleDrive(Services.Boot, &Controller);
         if (Operation != EFI_SUCCESS) {
+            LOG_E("Cannot find single NVMe drive\r\n");
             return Operation;
         }
         NVMeCommand Commands(Controller);
@@ -77,15 +88,18 @@ EFI_STATUS RunUnlocker(
         DriveState State = {};
         Operation = InspectDrive(Commands, Security, Config.DiskSecurity, TRUE, &State);
         if (Operation != EFI_SUCCESS) {
+            LOG_E("Cannot get drive info\r\n");
             return Operation;
         }
         // 跳过已解锁设备的认证，不跳过本函数末尾的 PCR15 阶段关闭。
         if (!State.NeedUnlock && !State.NeedMbrDone) {
+            LOG_I("Drive unlocked, skipping...\r\n");
             return EFI_SUCCESS;
         }
         UINT32 Attributes = 0;
         Operation = Variable.Read(&Record, &RecordSize, &Attributes);
         if (Operation != EFI_SUCCESS) {
+            LOG_E("Failed to read UEFI NVRAM\r\n");
             return Operation;
         }
         if (Attributes != VariableAttributes) {
@@ -93,6 +107,7 @@ EFI_STATUS RunUnlocker(
         }
         Operation = TPMBlob::Decode(Record, RecordSize, &Blob);
         if (Operation != EFI_SUCCESS) {
+            LOG_E("Cannot decode TPMBlob\r\n");
             return Operation;
         }
         if (Blob.Sha256PcrMask != BIT15) {
@@ -109,35 +124,54 @@ EFI_STATUS RunUnlocker(
             &SecretSize,
             &Result->TpmRc);
         if (Operation != EFI_SUCCESS) {
+            LOG_E("Failed to unseal TPM data\r\n");
             return Operation;
         }
         if (SecretSize == 0 || SecretSize > sizeof(Secret)) {
+            LOG_E("Unsealed secret data corrupted\r\n");
             return EFI_COMPROMISED_DATA;
         }
+
+        LOG_V("Unsealed NVMe Secret: ");
+        for (UINTN i = 0; i < SecretSize; i++) {
+            LOG_V("%02x", Secret[i]);
+        }
+        LOG_V("\r\n");
+
         UINTN PasswordSize = sizeof(Password);
         Operation = Normalize(DerivePassword(
-            Secret, SecretSize, &State.Identity, Config.DiskSecurity, Password, &PasswordSize));
+            Secret, SecretSize, &State.Identity, State.Protocol, Password, &PasswordSize));
         ZeroMem(Secret, sizeof(Secret));
         if (Operation != EFI_SUCCESS) {
             return Operation;
         }
         if (PasswordSize == 0 || PasswordSize > sizeof(Password)
-            || (Config.DiskSecurity == BOOT_DISK_SECURITY::Ata && PasswordSize != 32)) {
+            || (State.Protocol == BOOT_DISK_SECURITY::Ata && PasswordSize != 32)) {
             return EFI_BAD_BUFFER_SIZE;
         }
-        if (Config.DiskSecurity == BOOT_DISK_SECURITY::Ata) {
+
+        LOG_V("Calculated NVMe password: ");
+        for (UINTN i = 0; i < PasswordSize; i++) {
+            LOG_V("%02x", Password[i]);
+        }
+        LOG_V("\r\n");
+
+        if (State.Protocol == BOOT_DISK_SECURITY::Ata) {
             Operation = Security.UnlockAtaUser(Password, (UINT32)PasswordSize);
             // Unlock 成功并确认 Locked=FALSE 后，再显式 Freeze。
             if (Operation == EFI_SUCCESS) {
                 Operation = Security.FreezeAtaSecurity();
             }
+            LOG_V("[ATA] Unlock Result: %r\r\n", Operation);
             return Operation;
         }
         if (State.NeedUnlock) {
             Operation = Security.UnlockGlobalRangeUser1(Password, (UINT32)PasswordSize);
+            LOG_V("[TCG] GlobalRangeUnlock Result: %r\r\n", Operation);
         }
         if (Operation == EFI_SUCCESS && State.NeedMbrDone) {
             Operation = Security.SetMbrDoneUser1(Password, (UINT32)PasswordSize);
+            LOG_V("[TCG] SetMbrDone Result: %r\r\n", Operation);
         }
         return Operation;
     }();

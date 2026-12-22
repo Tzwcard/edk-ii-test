@@ -140,15 +140,19 @@ EFI_STATUS TPMSecurity::_StartPolicySession(
     return EFI_SUCCESS;
 }
 
-EFI_STATUS TPMSecurity::_PolicyCurrentPcrs(IN UINT32 SessionHandle, IN UINT32 Mask) {
+EFI_STATUS TPMSecurity::_PolicyPcrs(
+    IN UINT32 SessionHandle, IN UINT32 Mask, IN CONST UINT8 *ExpectedPcrDigest) {
     if (!_SelectionIsValid(Mask)) {
         return EFI_INVALID_PARAMETER;
     }
     UINT8 Bitmap[3] = {(UINT8)Mask, (UINT8)(Mask >> 8), (UINT8)(Mask >> 16)};
     UINT8 BitmapSize = sizeof(Bitmap);
     VALUE_READER Parameters;
-    if (!_BeginCommand(TPM_CC_PolicyPCR, FALSE) || !_SendAddU32BE(SessionHandle)
-        || !_SendAddU16BE(0) // 使用所选 PCR 的当前组合摘要，由 TPM 计算 (TPM2B_DIGEST->size = 0)
+    if (!_BeginCommand(TPM_CC_PolicyPCR, FALSE)
+        || !_SendAddU32BE(SessionHandle)
+        // 空摘要表示使用当前 PCR；trial session 可指定预期的组合摘要。
+        || !_SendAddU16BE(ExpectedPcrDigest != NULL ? Sha256Size : 0)
+        || !_SendAddBytes(ExpectedPcrDigest, ExpectedPcrDigest != NULL ? Sha256Size : 0)
         || !_SendAddU32BE(1) || !_SendAddU16BE(TPM_ALG_SHA256) || !_SendAddBytes(&BitmapSize, 1)
         || !_SendAddBytes(Bitmap, sizeof(Bitmap))) {
         return EFI_BAD_BUFFER_SIZE;
@@ -188,7 +192,14 @@ EFI_STATUS TPMSecurity::_PolicyReadDigest(IN UINT32 SessionHandle, OUT UINT8 Pol
 }
 
 EFI_STATUS TPMSecurity::_BuildPcrPolicy(
-    IN UINT8 SessionType, IN UINT32 Mask, OUT UINT32 *SessionHandle, OUT UINT8 PolicyDigest[32]) {
+    IN UINT8 SessionType,
+    IN UINT32 Mask,
+    OUT UINT32 *SessionHandle,
+    OUT UINT8 PolicyDigest[32],
+    IN CONST UINT8 *ExpectedPcrDigest) {
+    if (ExpectedPcrDigest != NULL && SessionType != TPM_SE_TRIAL) {
+        return EFI_INVALID_PARAMETER;
+    }
     if ((_comm_body.PcrBanks & EFI_TCG2_BOOT_HASH_ALG_SHA256) == 0) {
         return EFI_UNSUPPORTED;
     }
@@ -201,7 +212,7 @@ EFI_STATUS TPMSecurity::_BuildPcrPolicy(
     if (EFI_ERROR(Status)) {
         return Status;
     }
-    Status = _PolicyCurrentPcrs(*SessionHandle, Mask);
+    Status = _PolicyPcrs(*SessionHandle, Mask, ExpectedPcrDigest);
     if (EFI_ERROR(Status)) {
         return Status;
     }
@@ -304,6 +315,37 @@ EFI_STATUS TPMSecurity::Seal(
     IN TPM_SHA256_SELECTION Selection,
     OUT TPM_SEALED_BLOB *Blob,
     OUT UINT32 *TpmRc) {
+    return _Seal(Tcg2, Secret, SecretSize, Selection, NULL, Blob, TpmRc);
+}
+
+EFI_STATUS TPMSecurity::SealForPcrDigest(
+    IN EFI_TCG2_PROTOCOL *Tcg2,
+    IN CONST UINT8 *Secret,
+    IN UINTN SecretSize,
+    IN TPM_SHA256_SELECTION Selection,
+    IN CONST UINT8 ExpectedPcrDigest[TPM_SHA256_DIGEST_SIZE],
+    OUT TPM_SEALED_BLOB *Blob,
+    OUT UINT32 *TpmRc) {
+    if (ExpectedPcrDigest == NULL) {
+        if (TpmRc != NULL) {
+            *TpmRc = MAX_UINT32;
+        }
+        if (Blob != NULL) {
+            ZeroMem(Blob, sizeof(*Blob));
+        }
+        return EFI_INVALID_PARAMETER;
+    }
+    return _Seal(Tcg2, Secret, SecretSize, Selection, ExpectedPcrDigest, Blob, TpmRc);
+}
+
+EFI_STATUS TPMSecurity::_Seal(
+    IN EFI_TCG2_PROTOCOL *Tcg2,
+    IN CONST UINT8 *Secret,
+    IN UINTN SecretSize,
+    IN TPM_SHA256_SELECTION Selection,
+    IN CONST UINT8 *ExpectedPcrDigest,
+    OUT TPM_SEALED_BLOB *Blob,
+    OUT UINT32 *TpmRc) {
     if (TpmRc != NULL) {
         *TpmRc = MAX_UINT32;
     }
@@ -322,7 +364,8 @@ EFI_STATUS TPMSecurity::Seal(
     }
     UINT32 ParentHandle = 0, TrialSession = 0;
     UINT8 PolicyDigest[Sha256Size] = {};
-    Status = _BuildPcrPolicy(TPM_SE_TRIAL, Selection.Sha256Mask, &TrialSession, PolicyDigest);
+    Status = _BuildPcrPolicy(
+        TPM_SE_TRIAL, Selection.Sha256Mask, &TrialSession, PolicyDigest, ExpectedPcrDigest);
     EFI_STATUS Cleanup = _FlushContext(TrialSession);
     if (Status == EFI_SUCCESS) {
         Status = Cleanup;

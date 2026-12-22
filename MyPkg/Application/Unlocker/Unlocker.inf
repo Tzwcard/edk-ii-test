@@ -9,6 +9,7 @@
 [Sources]
   Unlocker.cpp
   UnlockerFlow.cpp
+  ../DataProcess/UserPassword.cpp
 
   ../BootSecurity/BootSecurity.cpp
   ../BootSecurity/Configuration.cpp

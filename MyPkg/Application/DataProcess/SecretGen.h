@@ -9,8 +9,8 @@
 #define PSK_SIZE 32
 
 EFI_STATUS
-GeneratePSK(
-  OUT UINT8 PresharedKey[PSK_SIZE],
+GenerateSecret(
+  OUT UINT8 Secret[PSK_SIZE],
   IN CONST NVME_DRIVE_INFO *DriveInfo
 );
 

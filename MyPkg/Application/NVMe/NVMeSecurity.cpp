@@ -145,15 +145,14 @@ EFI_STATUS ParseDiscovery(
                 Parsed.NumberOfComIds = Count;
             }
             LOG_I("Level 0 Discovery: TCG SSC: %d\r\n", Kind);
-        } else {
-            LOG_W("Level 0 Discovery: TCG SSC not available\r\n");
         }
         
         Offset += Length + 4;
     }
     if ((Seen & NVME_TCG_DISCOVERY_REQUIRED_FEATURES) != NVME_TCG_DISCOVERY_REQUIRED_FEATURES || !Sync ||
         !Parsed.LockingFeature.LockingSupported || BestPriority == 0) {
-        return EFI_UNSUPPORTED;
+            LOG_W("Level 0 Discovery: TCG SSC not available\r\n");
+            return EFI_UNSUPPORTED;
     }
     *Discovery = Parsed;
     return EFI_SUCCESS;
@@ -230,11 +229,11 @@ EFI_STATUS NVMeSecurity::ReadSecurityProtocols(OUT NVME_SECURITY_PROTOCOLS *Prot
     for (UINTN Index = 0; Index < Count; Index++) {
         if (ProtocolList[8 + Index] == TCG_OPAL_SECURITY_PROTOCOL_1) {
             Parsed.TcgSscSupported = TRUE;
-            LOG_I("Proto list: '%s' available\r\n", "TCG_OPAL_SECURITY_PROTOCOL_1");
+            LOG_I("Proto list: '%a' available\r\n", "TCG_OPAL_SECURITY_PROTOCOL_1");
         }
         if (ProtocolList[8 + Index] == TCG_SECURITY_PROTOCOL_ATA_DEVICE_SERVER_PASS) {
             Parsed.AtaSecuritySupported = TRUE;
-            LOG_I("Proto list: '%s' available\r\n", "TCG_SECURITY_PROTOCOL_ATA_DEVICE_SERVER_PASS");
+            LOG_I("Proto list: '%a' available\r\n", "TCG_SECURITY_PROTOCOL_ATA_DEVICE_SERVER_PASS");
         }
     }
     *Protocols = Parsed;

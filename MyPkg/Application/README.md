@@ -24,7 +24,7 @@
     - `ATA Device Server Password Security Protocol（0xEF）`，通过 NVMe Security Send/Receive 通讯（[NVMe/NVMeSecurity.h](./NVMe/NVMeSecurity.h)） - [AtaPassUtil](../ProofOfConcept/AtaPassUtil/README.md)
     - TPM 封存（[TPM/TPMSecurity.cpp](./TPM/TPMSecurity.cpp)）
     - NVRAM 数据读写（[NVRAM/UEFINvram.cpp](./NVRAM/UEFINvram.cpp)）
-    - `GenSecretUser` 位于 [SealSecret.cpp](./SealSecret-DoNotShipToUEFI/SealSecret.cpp)，算法待接入
+    - [SealSecret.cpp](./SealSecret-DoNotShipToUEFI/SealSecret.cpp) 的 `GenSecretUser()` 已接入工厂 `Gen_UserSecret()`，输出 32 字节秘密
 
 
 ## Unlocker
@@ -36,7 +36,7 @@
     - `ATA Device Server Password Security Protocol（0xEF）`，通过 NVMe Security Send/Receive 通讯（[NVMe/NVMeSecurity.h](./NVMe/NVMeSecurity.h)） - [AtaPassUtil](../ProofOfConcept/AtaPassUtil/README.md)
     - TPM 解封（[TPM/TPMSecurity.cpp](./TPM/TPMSecurity.cpp)）
     - NVRAM 数据读取（[NVRAM/UEFINvram.cpp](./NVRAM/UEFINvram.cpp)）
-    - KDF 位于 [Unlocker.cpp](./Unlocker/Unlocker.cpp)，算法待接入
+    - [Unlocker.cpp](./Unlocker/Unlocker.cpp) 已接入 `Gen_UserPassword()`，使用当前盘 Serial 和 Model 派生 32 字节密码
 
 ## Process
 
@@ -52,9 +52,9 @@
 1. 首次出厂，使用`SealSecret`的 EFI 程序封入 secret
     > 运行于目标机器，因为需要把秘密封进其 TPM 内
     > 
-    > 做成一个 U 盘让工厂执行？
+    > 通过 USB 在 BDS 后运行，保持当前 PCR15=C
     1. `FOO(nvme_info, salt)` 生成 `og_nvme_secret`
-    2. 将 `og_nvme_secret` 使用 SHA256 bank 的 `PCR15=B` 策略封入 TPM 获取解封材料，阶段约定见下文
+    2. 计算预期 B，在 TRIAL 会话中建立 SHA256 PCR15=B 策略并封存，当前 PCR15 保持 C
     3. TPM Seal 之后的数据使用 (NV | BS) flag 写入 UEFI NVRAM
     4. 每个读写步骤都验证
     5. 严格控制本 EFI 程序不出 public
@@ -78,9 +78,10 @@
 - 使用 SHA256 bank 的 PCR15 管理解封阶段。
 - 部署前提：Unlocker 必定先于 BootManager 执行且不能被绕过；目标系统的其他组件不使用 PCR15。
   已观察到目标系统启动后的 PCR15 为全零，但这不是所有 OS 或未来配置都保证空闲的承诺。
-- 主板厂商在 TPM 初始化完成后、SealSecret/Unlocker 执行前，向 PCR15 Extend 一次约定的固定 digest，得到状态 A。
+- 主板厂商在 TPM 初始化完成后、Unlocker 执行前，向 PCR15 Extend 一次约定的固定 digest，得到状态 A。
   双方固定 digest 的字节内容、长度、执行时点及次数；正常启动只执行一次，并记录 TPM 事件日志。
-- SealSecret 与 Unlocker 在 TPM Seal/Unseal 前，向 PCR15 Extend 相同的阶段 digest，得到状态 B。
+- Unlocker 在 Unseal 前向 PCR15 Extend 阶段 digest，得到 B。
+  USB SealSecret 在 C 使用相同配置预测 B，通过 TRIAL PolicyPCR 绑定目标状态，不修改当前 PCR。
 - 工厂把主控解锁材料 `og_nvme_secret` 绑定到 `PCR15=B`；Unlocker 在 B 解封并使用后，
   在交接前再 Extend 约定的关闭 digest，得到状态 C。
   关闭 digest 使用固定阶段标记即可，不要求测量程序自身。
@@ -91,14 +92,16 @@
 ```text
 PCR15 初始化
   → 厂商固定 digest → A
-  → 应用阶段 digest → B：工厂 Seal / Unlocker Unseal 主控解锁材料
+  → 应用阶段 digest → B：Unlocker Unseal 主控解锁材料
   → 关闭 digest     → C：BootManager → Linux，三个 LUKS2 分区共用 PCR7 + PCR15=C
 ```
 
+工厂 USB SealSecret 在 C 创建绑定预期 B 的对象；下次正常启动在 B 解封验证。
+
 - Extend 不是任意赋值：`PCR_new = SHA256(PCR_old || digest)`。
   固定 digest 是公开阶段标记，不是密码，也不单独证明固件完整性或调用者身份。
-- 工厂 Seal 与正式 Unseal 必须经过相同测量顺序并到达相同的 B；Seal 后自检 Unseal 应在 B 完成，
-  不能再次 Extend 应用阶段 digest。工厂与正式启动是各自启动中的同一阶段，不是在一次启动内重复推进。
+- 工厂配置的预期 B 必须与正式启动的实际 B 相同。
+  在 C 完成预期状态封存后，不在当前启动尝试 Unseal；下次正常启动验证。
 - 普通 `PolicyPCR` 检查、TPM Unseal 和 LUKS2 解锁本身不修改 PCR。
   本设计不把各分区解锁纳入 Extend，不采用逐分区的 C→D→E→F，允许并行解锁和独立重试。
   不启用 `tpm2-measure-pcr=` 等向 PCR15 测量卷密钥的额外功能，也不允许其他组件插入 PCR15 测量。
@@ -115,7 +118,7 @@ PCR15 初始化
 ### NVRAM 数据结构
 变量直接保存 `TPMBlob::Encode()` 的输出，通过 `TPMBlob::Decode()` 读取；
 精确布局见 [TPMBlob 记录格式](./TPM/DESIGN.md#7-v1-记录格式tpmseal1)。
-不保存原盘 Model/Serial，KDF 使用当前盘 Serial；原盘信息由工厂数据库保留用于 RMA。
+不保存原盘 Model/Serial，KDF 使用当前盘 Serial 和 Model；原盘信息由工厂数据库保留用于 RMA。
 当前不实现额外混淆或加密。TPM 对象完整性校验不等于记录来源认证；
 `NV | BS` 也不提供调用者身份隔离，解封能力由 TPM 策略约束。
 

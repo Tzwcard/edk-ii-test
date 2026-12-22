@@ -41,7 +41,7 @@
 `Tcg2` 由调用者定位并保证有效；
 所有输入/输出缓冲区须保持有效且不要相互重叠。
 
-### 在 B 状态 Seal
+### 按当前 PCR 状态 Seal
 
 ```cpp
 #include "TPMSecurity.h"
@@ -66,8 +66,32 @@ Status = TPMBlob::Encode(&Blob, Record, &RecordSize);
 // 成功后由应用把 Record 的有效 RecordSize 字节写入 UEFI NVRAM。
 ```
 
-Seal 绑定调用时的当前 PCR。工厂自检 Unseal 在同一 B 完成，
-不能为了自检再推进一次 A→B。正式启动应从相同固件初始 A、相同 digest/顺序到达 B。
+Seal 绑定调用时的当前 PCR；立即自检时应保持相同 PCR 状态。
+
+### 按预期 PCR 状态 Seal
+
+`SealForPcrDigest()` 使用 trial session 建立预期策略，封存时实际 PCR 可以不同。
+`ExpectedPcrDigest` 为所选 PCR 预期值按索引升序拼接后的 SHA256。
+只选 PCR15 且预期值为 B 时，传入 `SHA256(B)`：
+
+```cpp
+extern "C" {
+#include <Library/BaseCryptLib.h>
+}
+UINT8 ExpectedPcrDigest[TPM_SHA256_DIGEST_SIZE];
+if (!Sha256HashAll(ExpectedPcr15B, TPM_SHA256_DIGEST_SIZE, ExpectedPcrDigest)) {
+    return EFI_DEVICE_ERROR;
+}
+EFI_STATUS Status = Tpm.SealForPcrDigest(
+    Tcg2, Secret, SecretSize, TPM_SHA256_SELECTION::Single(15),
+    ExpectedPcrDigest, &Blob, &TpmRc);
+```
+
+`ExpectedPcr15B` 由平台约定的 `SHA256(A || EnterDigest)` 计算。
+多 PCR 例如 PCR7+PCR15 时，组合摘要为 `SHA256(ExpectedPCR7 || ExpectedPCR15)`。
+本接口不修改 PCR，也不执行 Unseal；实际 PCR 不匹配时 Unseal 仍失败。
+USB 工厂流程在 C 封存到预期 B，下次启动的 Unlocker 在真实 B 解封验证。
+记录格式保持 TPMBlob v1。
 
 ### Decode 与 Unseal
 

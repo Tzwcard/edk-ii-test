@@ -4,7 +4,25 @@
 **/
 #include "SealSecret.h"
 #include "../BootSecurity/Internal.h"
+#include "../Util/DebugPrint.h"
 using namespace BootSecurityInternal;
+
+namespace {
+EFI_STATUS ConfirmClosedPcr(
+    CONST BOOT_SECURITY_SERVICES &Services,
+    CONST UINT8 ExpectedC[DigestSize],
+    BOOT_SECURITY_RESULT *Result) {
+    TPMCommand Command;
+    UINT8 Current[DigestSize] = {};
+    EFI_STATUS Status = Command.ReadPcr(Services.Tcg2, PhasePcr, Current, &Result->TpmRc);
+    if (Status == EFI_SUCCESS && CompareMem(Current, ExpectedC, DigestSize) != 0) {
+        Status = EFI_SECURITY_VIOLATION;
+    }
+    Result->PhaseStatus = Status;
+    Result->HandoffAllowed = Status == EFI_SUCCESS;
+    return Status;
+}
+} // namespace
 
 EFI_STATUS RunSealSecret(
     IN CONST BOOT_SECURITY_CONFIG &Config,
@@ -19,13 +37,23 @@ EFI_STATUS RunSealSecret(
         Result->OperationStatus = EFI_UNSUPPORTED;
         return EFI_UNSUPPORTED;
     }
-    PhaseWindow Phase(Config, Services.Tcg2, *Result);
-    Status = Phase.Enter();
-    if (Status != EFI_SUCCESS) {
-        return Finish(Phase, Status, Result);
+    UINT8 ExpectedB[DigestSize] = {}, ExpectedC[DigestSize] = {};
+    UINT8 ExpectedPcrDigest[DigestSize] = {};
+    Status = ComputePhasePcrs(Config, ExpectedB, ExpectedC);
+    if (Status == EFI_SUCCESS && !Sha256HashAll(ExpectedB, sizeof(ExpectedB), ExpectedPcrDigest)) {
+        LOG_E("Failed to validate PCR states\r\n");
+        Status = EFI_DEVICE_ERROR;
     }
-    UINT8 Secret[TPM_SECRET_MAX] = {}, Verified[TPM_SECRET_MAX] = {};
-    UINT8 SecretDigest[DigestSize] = {}, VerifiedDigest[DigestSize] = {};
+    if (Status == EFI_SUCCESS) {
+        // USB 工厂工具在 Unlocker 已建立的 C 上运行，仅检查状态，不改变 PCR。
+        Status = ConfirmClosedPcr(Services, ExpectedC, Result);
+    }
+    if (Status != EFI_SUCCESS) {
+        LOG_E("Failed to confirm PCR state C\r\n");
+        Result->OperationStatus = Status;
+        return Status;
+    }
+    UINT8 Secret[TPM_SECRET_MAX] = {};
     UINT8 Record[TPM_SEALED_RECORD_MAX] = {};
     TPM_SEALED_BLOB Blob = {};
     UINT8 *ReadBack = NULL;
@@ -36,6 +64,7 @@ EFI_STATUS RunSealSecret(
         EFI_NVM_EXPRESS_PASS_THRU_PROTOCOL *Controller;
         EFI_STATUS Operation = FindSingleDrive(Services.Boot, &Controller);
         if (Operation != EFI_SUCCESS) {
+            LOG_E("Cannot find single NVMe drive\r\n");
             return Operation;
         }
         NVMeCommand Commands(Controller);
@@ -43,52 +72,45 @@ EFI_STATUS RunSealSecret(
         DriveState State = {};
         Operation = InspectDrive(Commands, Security, Config.DiskSecurity, FALSE, &State);
         if (Operation != EFI_SUCCESS) {
+            LOG_E("Cannot get drive info\r\n");
             return Operation;
         }
         UINTN SecretSize = sizeof(Secret);
         Operation = Normalize(GenSecretUser(&State.Identity, Secret, &SecretSize));
         if (Operation != EFI_SUCCESS) {
+            LOG_E("Failed to generate og_nvme_secret\r\n");
             return Operation;
         }
         if (SecretSize == 0 || SecretSize > sizeof(Secret)) {
             return EFI_BAD_BUFFER_SIZE;
         }
-        if (!Sha256HashAll(Secret, SecretSize, SecretDigest)) {
-            return EFI_DEVICE_ERROR;
+
+        // Print calculated secret
+        LOG_V("NVMe Secret: ");
+        for (UINTN i = 0; i < SecretSize; i++) {
+            LOG_V("%02x", Secret[i]);
         }
+        LOG_V("\r\n");
+
         TPMSecurity Tpm;
-        Operation = Tpm.Seal(
+        Operation = Tpm.SealForPcrDigest(
             Services.Tcg2,
             Secret,
             SecretSize,
             TPM_SHA256_SELECTION::Single(PhasePcr),
+            ExpectedPcrDigest,
             &Blob,
             &Result->TpmRc);
         ZeroMem(Secret, sizeof(Secret));
         if (Operation != EFI_SUCCESS) {
+            LOG_E("Failed to seal digest into TPM with PCR state\r\n");
             return Operation;
         }
-        UINTN VerifiedSize = sizeof(Verified);
-        Operation = Tpm.Unseal(
-            Services.Tcg2,
-            &Blob,
-            TPM_SHA256_SELECTION::Single(PhasePcr),
-            Verified,
-            &VerifiedSize,
-            &Result->TpmRc);
-        if (Operation == EFI_SUCCESS) {
-            if (VerifiedSize != SecretSize || !Sha256HashAll(Verified, VerifiedSize, VerifiedDigest)
-                || CompareMem(SecretDigest, VerifiedDigest, DigestSize) != 0) {
-                Operation = EFI_SECURITY_VIOLATION;
-            }
-        }
-        ZeroMem(Verified, sizeof(Verified));
-        if (Operation != EFI_SUCCESS) {
-            return Operation;
-        }
+        // 实际 PCR15=C，此处不尝试目标 B 的 Unseal；下次正常启动在 B 验证。
         UINTN RecordSize = sizeof(Record);
         Operation = TPMBlob::Encode(&Blob, Record, &RecordSize);
         if (Operation != EFI_SUCCESS) {
+            LOG_E("Failed to encode TPM blob\r\n");
             return Operation;
         }
         // 工厂明确替换该变量；其他失败不解释为不存在。
@@ -98,6 +120,7 @@ EFI_STATUS RunSealSecret(
         }
         Operation = Variable.Write(Record, RecordSize);
         if (Operation != EFI_SUCCESS) {
+            LOG_E("Failed to write UEFI NV\r\n");
             return Operation;
         }
         UINT32 Attributes = 0;
@@ -110,11 +133,16 @@ EFI_STATUS RunSealSecret(
         return Operation;
     }();
     ZeroMem(Secret, sizeof(Secret));
-    ZeroMem(Verified, sizeof(Verified));
-    ZeroMem(SecretDigest, sizeof(SecretDigest));
-    ZeroMem(VerifiedDigest, sizeof(VerifiedDigest));
     ZeroMem(&Blob, sizeof(Blob));
     ZeroMem(Record, sizeof(Record));
     ReleaseRecord(ReadBack, ReadBackSize);
-    return Finish(Phase, Status, Result);
+    Result->OperationStatus = Normalize(Status);
+    UINT32 OperationRc = Result->TpmRc;
+    EFI_STATUS PhaseStatus = ConfirmClosedPcr(Services, ExpectedC, Result);
+    if (PhaseStatus != EFI_SUCCESS) {
+        LOG_E("PCR C not match\r\n");
+        return PhaseStatus;
+    }
+    Result->TpmRc = OperationRc;
+    return Result->OperationStatus;
 }

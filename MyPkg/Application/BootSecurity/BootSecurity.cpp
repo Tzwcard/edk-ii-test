@@ -3,6 +3,7 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 #include "Internal.h"
+#include "../Util/DebugPrint.h"
 extern "C" {
 #include <Guid/GlobalVariable.h>
 #include <Library/MemoryAllocationLib.h>
@@ -25,21 +26,30 @@ PhaseWindow::PhaseWindow(
     : _config(Config), _tcg2(Tcg2), _result(Result), _extended(FALSE), _expectedC{} {
 }
 
-EFI_STATUS PhaseWindow::Enter() {
+EFI_STATUS ComputePhasePcrs(
+    CONST BOOT_SECURITY_CONFIG &Config, UINT8 ExpectedB[DigestSize], UINT8 ExpectedC[DigestSize]) {
     UINT8 Composite[DigestSize * 2] = {};
-    UINT8 ExpectedB[DigestSize] = {};
-    UINT8 Current[DigestSize] = {};
-    CopyMem(Composite, _config.ExpectedPcrA, DigestSize);
-    CopyMem(Composite + DigestSize, _config.EnterDigest, DigestSize);
+    CopyMem(Composite, Config.ExpectedPcrA, DigestSize);
+    CopyMem(Composite + DigestSize, Config.EnterDigest, DigestSize);
     if (!Sha256HashAll(Composite, sizeof(Composite), ExpectedB)) {
         return EFI_DEVICE_ERROR;
     }
     CopyMem(Composite, ExpectedB, DigestSize);
-    CopyMem(Composite + DigestSize, _config.CloseDigest, DigestSize);
-    if (!Sha256HashAll(Composite, sizeof(Composite), _expectedC)) {
+    CopyMem(Composite + DigestSize, Config.CloseDigest, DigestSize);
+    if (!Sha256HashAll(Composite, sizeof(Composite), ExpectedC)) {
         return EFI_DEVICE_ERROR;
     }
-    EFI_STATUS Status = _command.ReadPcr(_tcg2, PhasePcr, Current, &_result.TpmRc);
+    return EFI_SUCCESS;
+}
+
+EFI_STATUS PhaseWindow::Enter() {
+    UINT8 ExpectedB[DigestSize] = {};
+    UINT8 Current[DigestSize] = {};
+    EFI_STATUS Status = ComputePhasePcrs(_config, ExpectedB, _expectedC);
+    if (Status != EFI_SUCCESS) {
+        return Status;
+    }
+    Status = _command.ReadPcr(_tcg2, PhasePcr, Current, &_result.TpmRc);
     if (Status != EFI_SUCCESS) {
         return Status;
     }
@@ -134,6 +144,22 @@ EFI_STATUS InspectDrive(
     if (State->Identity.Model[0] == '\0' || State->Identity.Serial[0] == '\0') {
         return EFI_COMPROMISED_DATA;
     }
+    if (Protocol == BOOT_DISK_SECURITY::Auto) {
+        NVME_SECURITY_PROTOCOLS Supported = {};
+        Status = Security.ReadSecurityProtocols(&Supported);
+        if (Status != EFI_SUCCESS) {
+            return Status;
+        }
+        // SSC 内由 Discovery 按 Opal > Pyrite 选择；已选协议失败不降级。
+        if (Supported.TcgSscSupported) {
+            Protocol = BOOT_DISK_SECURITY::TcgSsc;
+        } else if (Supported.AtaSecuritySupported) {
+            Protocol = BOOT_DISK_SECURITY::Ata;
+        } else {
+            return EFI_UNSUPPORTED;
+        }
+    }
+    State->Protocol = Protocol;
     if (Protocol == BOOT_DISK_SECURITY::TcgSsc) {
         NVME_TCG_DISCOVERY Discovery = {};
         Status = Security.ReadDiscovery(&Discovery);
@@ -142,8 +168,8 @@ EFI_STATUS InspectDrive(
         }
         if (!Discovery.LockingFeature.LockingSupported) {
             return EFI_UNSUPPORTED;
+            if (ForUnlock && !Discovery.LockingFeature.LockingEnabled) {
         }
-        if (ForUnlock && !Discovery.LockingFeature.LockingEnabled) {
             return EFI_NOT_READY;
         }
         State->NeedUnlock = Discovery.LockingFeature.Locked;
@@ -225,7 +251,8 @@ EFI_STATUS ValidateBootSecurityConfig(IN CONST BOOT_SECURITY_CONFIG &Config) {
         return EFI_UNSUPPORTED;
     }
     if ((Config.DiskSecurity != BOOT_DISK_SECURITY::TcgSsc
-         && Config.DiskSecurity != BOOT_DISK_SECURITY::Ata)
+         && Config.DiskSecurity != BOOT_DISK_SECURITY::Ata
+         && Config.DiskSecurity != BOOT_DISK_SECURITY::Auto)
         || Config.VariableName == NULL || Config.VariableName[0] == 0) {
         return EFI_INVALID_PARAMETER;
     }

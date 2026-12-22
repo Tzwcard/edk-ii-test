@@ -3,18 +3,30 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 #include "SealSecret.h"
+#include "UserSecret.h"
 extern "C" {
 #include <Library/BaseMemoryLib.h>
 }
 
 namespace {
-EFI_STATUS GenSecretUser(CONST NVME_IDENTITY *, UINT8 *Secret, UINTN *Size) {
-    ZeroMem(Secret, *Size);
+EFI_STATUS GenSecretUser(CONST NVME_IDENTITY *Identity, UINT8 *Secret, UINTN *Size) {
+    if (Size == NULL) {
+        return EFI_INVALID_PARAMETER;
+    }
+    UINTN Capacity = *Size;
     *Size = 0;
-    // TODO：实现 GenSecret_User(Model, Serial, K_factory, ...)，须与工厂制盘端一致。
-    // 不以随机数、硬编码密钥或 Model/Serial 的简单拼接代替。
-    // K_factory 及其生成逻辑仅属于工厂程序，不得加入 Unlocker。
-    return EFI_UNSUPPORTED;
+    if (Secret == NULL) {
+        return EFI_INVALID_PARAMETER;
+    }
+    ZeroMem(Secret, Capacity);
+    if (Capacity < USER_SECRET_SIZE) {
+        return EFI_BUFFER_TOO_SMALL;
+    }
+    EFI_STATUS Status = Gen_UserSecret(Identity, Secret);
+    if (!EFI_ERROR(Status)) {
+        *Size = USER_SECRET_SIZE;
+    }
+    return Status;
 }
 
 EFI_STATUS RunFactory(

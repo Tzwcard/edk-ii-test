@@ -34,11 +34,14 @@ class PhaseWindow {
 
 struct DriveState {
     NVME_IDENTITY Identity;
+    BOOT_DISK_SECURITY Protocol;
     BOOLEAN NeedUnlock;
     BOOLEAN NeedMbrDone;
 };
 
 EFI_STATUS Normalize(EFI_STATUS Status);
+EFI_STATUS ComputePhasePcrs(
+    CONST BOOT_SECURITY_CONFIG &Config, UINT8 ExpectedB[DigestSize], UINT8 ExpectedC[DigestSize]);
 VOID ReleaseRecord(UINT8 *Record, UINTN Size);
 EFI_STATUS
 FindSingleDrive(EFI_BOOT_SERVICES *Boot, EFI_NVM_EXPRESS_PASS_THRU_PROTOCOL **Controller);

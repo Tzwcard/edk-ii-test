@@ -12,6 +12,10 @@ extern "C" EFI_STATUS EFIAPI UefiMain(EFI_HANDLE, EFI_SYSTEM_TABLE *) {
     using MeasureType = EFI_STATUS (TPMCommand::*)(EFI_TCG2_PROTOCOL *, UINT32,
         CONST VOID *, UINTN, UINT32, CONST UINT8 *, UINT32);
     SealType volatile Seal = &TPMSecurity::Seal;
+    using ExpectedSealType = EFI_STATUS (TPMSecurity::*)(
+        EFI_TCG2_PROTOCOL *, CONST UINT8 *, UINTN, TPM_SHA256_SELECTION,
+        CONST UINT8 *, TPM_SEALED_BLOB *, UINT32 *);
+    ExpectedSealType volatile ExpectedSeal = &TPMSecurity::SealForPcrDigest;
     UnsealType volatile Unseal = &TPMSecurity::Unseal;
     ReadType volatile Read = &TPMCommand::ReadPcr;
     ExtendType volatile Extend = &TPMCommand::ExtendPcr;
@@ -22,5 +26,6 @@ extern "C" EFI_STATUS EFIAPI UefiMain(EFI_HANDLE, EFI_SYSTEM_TABLE *) {
     DecodeType volatile Decode = &TPMBlob::Decode;
     (VOID)Keep; (VOID)Seal; (VOID)Unseal; (VOID)Read; (VOID)Extend; (VOID)Measure;
     (VOID)Encode; (VOID)Decode;
+    (VOID)ExpectedSeal;
     return EFI_SUCCESS;
 }

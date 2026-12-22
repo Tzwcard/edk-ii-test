@@ -8,7 +8,7 @@
 #include "../NVMe/NVMeSecurity.h"
 #include "../TPM/TPMSecurity.h"
 
-enum class BOOT_DISK_SECURITY : UINT8 { Unspecified, TcgSsc, Ata };
+enum class BOOT_DISK_SECURITY : UINT8 { Unspecified, TcgSsc, Ata, Auto };
 
 struct BOOT_SECURITY_CONFIG {
     BOOLEAN Configured;
@@ -38,7 +38,7 @@ EFI_STATUS ValidateBootSecurityConfig(IN CONST BOOT_SECURITY_CONFIG &Config);
 using BOOT_SECURITY_RUN = EFI_STATUS (*)(
     CONST BOOT_SECURITY_CONFIG &, CONST BOOT_SECURITY_SERVICES &, BOOT_SECURITY_RESULT *);
 
-// 仅产品平台配置；未配置时不执行流程。
+// 平台配置；Configured=FALSE 时不执行流程。
 BOOT_SECURITY_CONFIG GetBootSecurityConfig();
 EFI_STATUS BootSecurityEntry(BOOT_SECURITY_RUN Run, CONST BOOT_SECURITY_CONFIG &Config);
 

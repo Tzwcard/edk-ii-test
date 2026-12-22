@@ -104,7 +104,7 @@ TPML_PCR_SELECTION.count = 1
 - 子 authPolicy 为以下命令序列得到的 SHA256 policy digest：
 
 ```text
-PolicyPCR(选择集合，pcrDigest为空 → TPM使用当前选定PCR组合)
+PolicyPCR(选择集合，当前或显式预期的 PCR 组合摘要)
   → PolicyCommandCode(TPM_CC_Unseal)
 ```
 
@@ -113,11 +113,16 @@ PolicyPCR(选择集合，pcrDigest为空 → TPM使用当前选定PCR组合)
 
 ### Seal 流程
 
+`Seal()` 使用当前 PCR 组合；`SealForPcrDigest()` 使用调用者提供的 32 字节预期组合摘要。
+组合摘要为 `SHA256(按索引升序拼接的所选 PCR 预期值)`，单个 PCR15 为 `SHA256(B)`。
+
 1. 验证输入及选择，清空输出 blob。
 2. GetRandom 获取 32 字节 nonce；允许分次返回但必须有进展，拒绝零长度。
 3. StartAuthSession：tpmKey=NULL、bind=NULL、TRIAL、SHA256、symmetric=NULL，
    生成试算会话；不加盐、不绑定、不加密参数。
 4. PolicyPCR → PolicyCommandCode(Unseal) → PolicyGetDigest。
+   当前状态模式传空 pcrDigest；预期状态模式传 32 字节 pcrDigest。
+   显式预期摘要仅用于 TRIAL 会话，TPM 不要求封存时实际 PCR 与预期一致。
 5. FlushContext 试算会话。
 6. CreatePrimary 获取临时父句柄及 Name。
 7. Create：封装 1–128 字节秘密，校验返回 public 模板及 authPolicy，
@@ -126,13 +131,16 @@ PolicyPCR(选择集合，pcrDigest为空 → TPM使用当前选定PCR组合)
 
 Create 的 creationPCR 为空；释放策略由子对象的 authPolicy 指定。
 真正的 PCR 约束在 child authPolicy 中。
+两种封存接口均不修改 PCR，生成相同 TPMBlob v1 格式。
+预期状态封存后的 Unseal 自检须在实际 PCR 达到目标值时执行。
 
 ### Unseal 流程
 
 1. 验证 blob 结构及模板，要求调用者选择与 blob mask **完全相同**，否则不发 TPM 命令。
 2. 重新 CreatePrimary 并比较 Name；不同返回 `EFI_SECURITY_VIOLATION`。
 3. Load Public/Private，得到临时子句柄；这一步不释放明文。
-4. 用真实 POLICY 会话重做相同 PCR 组合与 Unseal 命令约束。
+4. 用真实 POLICY 会话读取当前 PCR 组合，重新建立 Unseal 命令约束。
+   此路径始终传空 pcrDigest，由 TPM 计算当前值。
 5. PolicyGetDigest 与 child public 中的 authPolicy 比较；不符直接失败，不发送 Unseal。
 6. Unseal 用该 policy session 授权，TPM 再次强制检查策略。
 7. 尝试清理 policy、child、parent，保留第一个 EFI 错误。
@@ -155,7 +163,7 @@ TPM_RC_PCR_CHANGED/策略失败等不触发重新封装、口令回退或自动�
 | StartAuthSession | `0x176` | nonce、TRIAL/POLICY、SHA256、无参数加密 |
 | GetRandom | `0x17B` | 请求剩余 nonce 字节数；响应 TPM2B 长度可小于请求 |
 | PCR_Read | `0x17E` | SHA256 单 PCR 选择 |
-| PolicyPCR | `0x17F` | session、空 pcrDigest、完整 SHA256 选择集合 |
+| PolicyPCR | `0x17F` | session、空或32字节 pcrDigest、完整 SHA256 选择集合 |
 | PCR_Extend | `0x182` | PCR句柄、空PCR密码授权、一个SHA256 digest |
 | PolicyGetDigest | `0x189` | session；返回32字节 policy digest |
 

@@ -8,7 +8,9 @@
 
 实现入口及 KDF 接入位置为 `Unlocker.cpp`，业务流程在 `UnlockerFlow.cpp`；
 共用工具和配置见 [`BootSecurity`](../BootSecurity/README.md)。
-本模块不编译、包含或引用工厂 SealSecret 目录中的代码。默认配置关闭，KDF 占位返回 `EFI_UNSUPPORTED`。
+本模块不编译、包含或引用工厂 SealSecret 目录中的代码。当前启用全零 A 的手动测试配置，
+步骤及量产 TODO 见 [BootSecurity](../BootSecurity/README.md#配置及算法)。
+`DerivePassword()` 已接入 `DataProcess/UserPassword.cpp`，要求 TPM 解封材料恰好为 32 字节。
 PCR15 在变量/设备操作前从 A 推进到 B，所有业务返回路径均关闭到 C；
 无法确认到达 C 时入口停止交接。下列步骤中的退出均遵守该规则。
 
@@ -23,10 +25,11 @@ PCR15 在变量/设备操作前从 A 推进到 B，所有业务返回路径均�
 6. 打开并读取 UEFI 变量，获取数据，失败则退出
     - 普通读取或记录校验失败不自动删除变量
 7. 通过 TPMBlob 解码检查格式、长度、对象模板及 PCR15 选择，失败则退出
-    - 记录不保存 Model/Serial；允许替换盘，KDF 使用当前盘的 Serial
+    - 记录不保存 Model/Serial；允许替换盘，KDF 使用当前盘的 Serial 和 Model
 8. 使用流程开始时已建立的 SHA256 PCR15=B 状态，通过 TPM2.0 解封 `og_nvme_secret`
     - 失败路径不能直接带着仍可解封的 B 交接控制权，需按下文阶段约定处理
-9. 使用 `KDF(og_nvme_secret, curr_sn, salt)` 生成硬盘解锁密码进行对应解密/解锁操作，失败则退出
+9. 使用 `Gen_UserPassword(og_nvme_secret, Identity, Password)` 派生原始 32 字节解锁密码，
+   salt 为当前盘 `Serial || Model`，PBKDF2-HMAC-SHA256 迭代 1048576 次，失败则退出
     - （TCG SSC）使用 `user1`、Global Range，操作完成后检查 `R&WLocked=0`；
       MBR Shadowing 已启用且 Done 未完成时置 `MBRDone=1` 并读回验证
     - （ATA SEC）使用 `User` 执行 `0x0002 Unlock`，读回确认 `Locked=0` 后，
@@ -38,7 +41,8 @@ PCR15 在变量/设备操作前从 A 推进到 B，所有业务返回路径均�
 
 - 完整约定见 [Application 总览：PCR15 阶段与 LUKS2 策略](../README.md#pcr15-阶段与-luks2-策略)。
 - 主板厂商在本程序之前向 SHA256 PCR15 Extend 一次固定 digest，建立 A；
-  本程序在主控 Unseal 前推进到 B，交接前推进到 C。工厂 SealSecret 使用相同的 A→B。
+  本程序在主控 Unseal 前推进到 B，交接前推进到 C。工厂 SealSecret 使用相同配置预测 B，
+  在 C 封存到该目标，不修改当前 PCR；实际 Unseal 在下次正常启动的 B 验证。
 - 该机制依赖本程序先于 BootManager 且不能被绕过；固定 digest 不保密，也不是调用者身份证明。
 - 所有交接路径都必须保证到达 C，包括无变量、磁盘检查失败或跳过主控解锁的分支；
   上述步骤中的“退出”不能理解为绕过阶段关闭直接返回 BootManager。
@@ -48,8 +52,9 @@ PCR15 在变量/设备操作前从 A 推进到 B，所有业务返回路径均�
 - 软件流程已有独立构建及 mock 验证；尚未完成目标固件和真实设备验证，未接入生产启动流程。
 
 ## Remarks
-- `og_nvme_secret` 为设备唯一密钥生成秘密，实际密码需要通过算法例如 `PBKDF(og_nvme_secret, curr_sn, ...)` 计算出来，函数必须与加密/锁定时函数一致
-- 配置显式选择 SSC 或 ATA，不跨协议回退；SSC 内按 Discovery 能力选择 Opal/Pyrite。
+- `og_nvme_secret` 为原始 32 字节秘密；密码按上述固定 PBKDF2 参数派生，须与制盘端一致。
+- 自动按 Opal > Pyrite > ATA Security 选择；高优先级协议存在时忽略低优先级协议，
+  查询或认证失败不降级重试。也可通过配置显式指定 SSC 或 ATA。
 - 使用`ATA Security`的时候需要跟主板厂商保证我们执行代码的时候它必须不是`FROZEN`状态
 - 攻击者的想法
     1. 需要知道 UEFI 密码

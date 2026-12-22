@@ -50,12 +50,20 @@ for name, directory in (("Unlocker", APP / "Unlocker"), ("SealSecret", FACTORY))
     subprocess.run(["g++", "-r", "-fno-lto", *objects, "-o", str(combined)], check=True)
     symbols = subprocess.check_output(["nm", "-C", str(combined)], text=True)
     (output / "symbols.txt").write_text(symbols)
-    factory_symbols = re.findall(r".*(?:GenSecretUser|RunSealSecret|RunFactory).*", symbols)
+    factory_symbols = re.findall(r".*(?:GenSecretUser|Gen_UserSecret|RunSealSecret|RunFactory).*", symbols)
     if name == "Unlocker":
         assert not factory_symbols, factory_symbols
         assert "RunUnlocker(" in symbols and "DerivePassword(" in symbols
+        assert "Gen_UserPassword(" in symbols
+        assert not re.search(r"\b(?:Md5HashAll|HmacSha256All)\b", symbols), symbols
+        data = combined.read_bytes()
+        for marker in (b"PeroperoGames", b"PunchOSOGNVMESECRET",
+                       bytes.fromhex("5747349b78ccd6a761d346e49b2c838d")):
+            assert marker not in data, marker
     else:
         assert "GenSecretUser(" in symbols and "RunSealSecret(" in symbols
+        assert "Gen_UserSecret(" in symbols
+        assert "Gen_UserPassword(" not in symbols
         assert "RunUnlocker(" not in symbols and "DerivePassword(" not in symbols
     print(f"PASS: {name} INF, header dependencies and unoptimized/no-LTO/no-GC object boundary.")
 
